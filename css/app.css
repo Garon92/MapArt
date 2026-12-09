@@ -205,6 +205,10 @@ summary .count { color: var(--muted); font-weight: 500; }
 input[type='range'] { display: block; width: 100%; margin: 6px 0 0; accent-color: var(--accent); }
 .row { display: flex; gap: 10px; align-items: center; }
 .row.two > * { flex: 1; }
+.row.two { align-items: start; } /* popisky polí vedle sebe na jedné výšce */
+.text-card .row.two { margin-top: 10px; }
+.text-card .row.two > .field { margin-top: 0; } /* jinak by první pole v řádku (Písmo) bralo pravidlo pro první pole karty */
+.text-card .row.two input[type='range'] { margin-top: 13px; } /* posuvník na střed vedle výběru písma */
 .row.buttons { flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .row label { font-weight: 600; font-size: 14px; }
 .check { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 14px; }
@@ -280,6 +284,7 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 .mini-seg svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .mini-select { min-height: 32px; padding: 4px 8px; border: 1px solid var(--field-line); border-radius: 10px; background: var(--surface); font-size: 14px; font-weight: 600; }
 .stepper.mini { display: inline-flex; margin-top: 0; }
+.fx-size { display: inline-flex; align-items: center; gap: 6px; }
 .stepper.mini button { width: 28px; height: 30px; font-size: 16px; }
 .stepper.mini output { min-width: 18px; font-size: 14px; }
 .source-name { margin: 0 0 8px; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

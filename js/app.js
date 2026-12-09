@@ -2075,7 +2075,7 @@ function textCard(t, i) {
       <button type="button" class="swatch-btn" data-pick="color"><span class="swatch"></span>Písmena</button>
       <select class="mini-select" data-k="effect" aria-label="Okraj písmen">${Object.entries(EFFECTS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
       <button type="button" class="swatch-btn" data-pick="effectColor"><span class="swatch"></span><span class="effect-label">Okraj</span></button>
-      <span class="stepper mini" title="Šířka okraje v bodech"><button type="button" data-es="-1" aria-label="Užší okraj">−</button><output></output><button type="button" data-es="1" aria-label="Širší okraj">+</button></span>
+      <span class="fx-size"><span class="row-label fx-size-label">Šířka</span><span class="stepper mini"><button type="button" data-es="-1">−</button><output></output><button type="button" data-es="1">+</button></span></span>
     </div>
     <div class="row align-row">
       <span class="row-label">Řádky</span>
@@ -2106,11 +2106,24 @@ function textCard(t, i) {
 }
 
 /** Barva a šířka okraje jen tam, kde nějaký okraj je. U podkladu jde o barvu a okraj podkladu. */
+// číslo u okraje znamená u každého druhu něco jiného: [popisek, nápověda, méně, víc]
+const FX_SIZE = {
+  outline: ['Šířka', 'Šířka obrysu v bodech', 'Užší obrys', 'Širší obrys'],
+  shadow: ['Posun', 'Jak daleko od písmen je stín (v bodech)', 'Stín blíž', 'Stín dál'],
+  box: ['Okraj', 'Okraj podkladu kolem písmen (v bodech)', 'Užší okraj podkladu', 'Širší okraj podkladu'],
+};
+
 function syncEffect(card, t) {
-  $('[data-pick="effectColor"]', card).hidden = t.effect === 'none';
-  $('.stepper.mini', card).hidden = t.effect === 'none';
-  $('.effect-label', card).textContent = t.effect === 'box' ? 'Podklad' : 'Okraj';
-  $('.stepper.mini', card).title = t.effect === 'box' ? 'Okraj podkladu kolem písmen' : 'Šířka okraje v bodech';
+  const none = t.effect === 'none';
+  $('[data-pick="effectColor"]', card).hidden = none;
+  $('.fx-size', card).hidden = none;
+  $('.effect-label', card).textContent = t.effect === 'box' ? 'Podklad' : t.effect === 'shadow' ? 'Stín' : 'Okraj';
+  if (none) return;
+  const [label, title, less, more] = FX_SIZE[t.effect];
+  $('.fx-size-label', card).textContent = label;
+  $('.fx-size', card).title = title;
+  $('[data-es="-1"]', card).setAttribute('aria-label', less);
+  $('[data-es="1"]', card).setAttribute('aria-label', more);
 }
 
 /** Zarovnání má smysl jen u nápisu na víc řádků. */
