@@ -169,6 +169,7 @@ button { cursor: pointer; }
 #view.pan { cursor: grab; }
 .pixel-grid { position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(to right, rgb(0 0 0 / .16) 1px, transparent 1px), linear-gradient(to bottom, rgb(0 0 0 / .16) 1px, transparent 1px); }
 #overlay .brush { fill: none; stroke: #fff; stroke-width: 1.5px; vector-effect: non-scaling-stroke; mix-blend-mode: difference; }
+.canvas-wrap.wall.real-wall { background-image: var(--wall-tex); background-position: var(--wx) var(--wy); } /* zeď z bloků: kresba sama ukáže kostky */
 .wall #view { box-shadow: 0 2px 0 rgb(0 0 0 / .2), 0 10px 26px rgb(0 0 0 / .42); }
 .wall.bare #view { box-shadow: none; }
 #overlay { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
@@ -191,6 +192,7 @@ body.file-over .drop { border-color: var(--accent); background: color-mix(in srg
 .view-foot .info { flex: 1 1 auto; }
 .frames-opt { display: inline-flex; align-items: center; gap: 6px; margin: 8px 2px 0; font-size: 13px; color: var(--muted); cursor: pointer; }
 .frames-opt input { margin: 0; accent-color: var(--accent); }
+.frames-opt .mini-select { min-height: 30px; padding: 3px 6px; font-size: 13px; color: var(--ink); }
 
 /* Panel */
 details { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 0 14px; }

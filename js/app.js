@@ -762,22 +762,73 @@ const FRAME_TEX = (() => {
   return tex;
 })();
 
-// Zeď za rámečky: jemný šum 16 × 16 přes barvu zdi (barvu dává vzhled stránky), jedna kostka = jedna mapa.
-wrap.style.setProperty('--wall-tex', (() => {
+// Zeď za rámečky, jedna kostka = jedna mapa. Výchozí šedá bere barvu ze vzhledu stránky (jemný šum
+// přes --wall a spáry), ostatní jsou vlastní kresba 16 × 16 bodů ve stálých barvách, ať jde vidět,
+// jak mapa sedne na zeď z bloků, na kterou ji dáš.
+const WALLS = { gray: 'Šedá', stonebrick: 'Kamenné cihly', brick: 'Cihly', oak: 'Dubová prkna', spruce: 'Smrková prkna', quartz: 'Křemen' };
+const WALL_KEY = 'mapart-wall';
+
+function wallTexture(kind) {
   const c = document.createElement('canvas');
   c.width = c.height = 16;
   const x = c.getContext('2d');
   let seed = 99;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  if (kind === 'gray') {
+    for (let ty = 0; ty < 16; ty++) {
+      for (let tx = 0; tx < 16; tx++) {
+        const v = rnd() - 0.5;
+        x.fillStyle = v < 0 ? `rgb(0 0 0 / ${(-v * 0.24).toFixed(3)})` : `rgb(255 255 255 / ${(v * 0.12).toFixed(3)})`;
+        x.fillRect(tx, ty, 1, 1);
+      }
+    }
+    return `url(${c.toDataURL()})`;
+  }
+  const px = new ImageData(16, 16);
+  const put = (tx, ty, [r, g, b], f) => {
+    const i = (ty * 16 + tx) * 4;
+    px.data[i] = r * f; px.data[i + 1] = g * f; px.data[i + 2] = b * f; px.data[i + 3] = 255;
+  };
   for (let ty = 0; ty < 16; ty++) {
     for (let tx = 0; tx < 16; tx++) {
-      const v = rnd() - 0.5;
-      x.fillStyle = v < 0 ? `rgb(0 0 0 / ${(-v * 0.24).toFixed(3)})` : `rgb(255 255 255 / ${(v * 0.12).toFixed(3)})`;
-      x.fillRect(tx, ty, 1, 1);
+      const f = 0.93 + rnd() * 0.14;
+      if (kind === 'stonebrick') {
+        // dvě řady cihel po 8 bodech, spáry střídavě
+        const yy = ty & 7, joint = ty < 8 ? tx === 7 || tx === 15 : tx === 3 || tx === 11;
+        put(tx, ty, yy === 7 || joint ? [84, 84, 84] : [124, 124, 124], yy === 0 && !joint ? f * 1.08 : f);
+      } else if (kind === 'brick') {
+        const row = ty >> 2, joint = row % 2 ? tx === 3 || tx === 11 : tx === 7 || tx === 15;
+        put(tx, ty, (ty & 3) === 3 || joint ? [170, 162, 152] : [151, 82, 64], f);
+      } else if (kind === 'oak' || kind === 'spruce') {
+        // čtyři prkna po 4 bodech, konce prken pokaždé jinde, sem tam tmavší léto
+        const [wood, seam] = kind === 'oak' ? [[162, 131, 79], [112, 88, 52]] : [[116, 86, 50], [78, 57, 32]];
+        const joint = tx === [11, 3, 15, 7][ty >> 2];
+        put(tx, ty, (ty & 3) === 3 || joint ? seam : wood, rnd() < 0.15 ? f * 0.9 : f);
+      } else {
+        const edge = tx === 0 || ty === 0 || tx === 15 || ty === 15;
+        put(tx, ty, edge ? [214, 207, 199] : [236, 231, 224], 0.98 + (f - 0.93) * 0.3);
+      }
     }
   }
+  x.putImageData(px, 0, 0);
   return `url(${c.toDataURL()})`;
-})());
+}
+
+let wallKind = 'gray';
+try { wallKind = localStorage.getItem(WALL_KEY) || 'gray'; } catch { /* soukromé okno */ }
+if (!WALLS[wallKind]) wallKind = 'gray';
+function applyWall() {
+  wrap.style.setProperty('--wall-tex', wallTexture(wallKind));
+  wrap.classList.toggle('real-wall', wallKind !== 'gray');
+  $('#wall-kind').value = wallKind;
+}
+$('#wall-kind').innerHTML = Object.entries(WALLS).map(([k, name]) => `<option value="${k}">${name}</option>`).join('');
+applyWall();
+$('#wall-kind').addEventListener('change', (e) => {
+  wallKind = WALLS[e.target.value] ? e.target.value : 'gray';
+  try { localStorage.setItem(WALL_KEY, wallKind); } catch { /* nevadí */ }
+  applyWall();
+});
 
 const FRAMES_KEY = 'mapart-frames';
 let invisibleFrames = false;
@@ -946,6 +997,7 @@ function layoutView() {
   let shown = 0;
   for (const n of result.counts.values()) shown += n;
   $('#frames-opt').hidden = view !== 'frames' || shown === W * H; // přepínač jen když má mapa průhledná místa
+  $('#wall-opt').hidden = view !== 'frames';
   $('#zoom-label').textContent = (autoView ? 'auto · ' : '') + fmtScale(viewScale);
   drawOverlay(cw, ch);
 }
