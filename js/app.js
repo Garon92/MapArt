@@ -1879,12 +1879,13 @@ $$('[data-bw]').forEach((b) => b.addEventListener('click', () => {
   changed();
 }));
 $('#border-color').addEventListener('click', () => {
-  pickColor('Barva ohraničení', state.borderColor, (b) => {
+  const was = state.borderColor;
+  pickColor('Barva ohraničení', was, (b) => {
     state.borderColor = b;
     syncPanel();
     requestRender();
     changed();
-  });
+  }, { preview: state.borderWidth ? (b) => { state.borderColor = b ?? was; requestRender(); } : null });
 });
 
 $('#fit').addEventListener('change', (e) => { state.fit = e.target.value; requestRender(); changed(); });
@@ -2016,12 +2017,13 @@ $('#dither').addEventListener('change', (e) => {
 
 $('#bg-none').addEventListener('click', () => { state.background = -1; syncPanel(); requestRender(); changed(); });
 $('#bg-color').addEventListener('click', () => {
-  pickColor('Barva pozadí', state.background >= 0 ? state.background : PAPER, (b) => {
+  const was = state.background;
+  pickColor('Barva pozadí', was >= 0 ? was : PAPER, (b) => {
     state.background = b;
     syncPanel();
     requestRender();
     changed();
-  });
+  }, { preview: (b) => { state.background = b ?? was; requestRender(); } });
 });
 
 // ---------- nápisy ----------
@@ -2074,7 +2076,7 @@ function textCard(t, i) {
     <div class="row buttons">
       <button type="button" class="swatch-btn" data-pick="color"><span class="swatch"></span>Písmena</button>
       <select class="mini-select" data-k="effect" aria-label="Okraj písmen">${Object.entries(EFFECTS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
-      <button type="button" class="swatch-btn" data-pick="effectColor"><span class="swatch"></span><span class="effect-label">Okraj</span></button>
+      <button type="button" class="swatch-btn" data-pick="effectColor"><span class="swatch"></span><span class="effect-label">Obrys</span></button>
       <span class="fx-size"><span class="row-label fx-size-label">Šířka</span><span class="stepper mini"><button type="button" data-es="-1">−</button><output></output><button type="button" data-es="1">+</button></span></span>
     </div>
     <div class="row align-row">
@@ -2117,7 +2119,7 @@ function syncEffect(card, t) {
   const none = t.effect === 'none';
   $('[data-pick="effectColor"]', card).hidden = none;
   $('.fx-size', card).hidden = none;
-  $('.effect-label', card).textContent = t.effect === 'box' ? 'Podklad' : t.effect === 'shadow' ? 'Stín' : 'Okraj';
+  $('.effect-label', card).textContent = EFFECTS[t.effect] ?? 'Obrys';
   if (none) return;
   const [label, title, less, more] = FX_SIZE[t.effect];
   $('.fx-size-label', card).textContent = label;
@@ -2226,12 +2228,14 @@ $('#texts').addEventListener('click', (e) => {
     requestRender();
     changed();
   } else if (pick) {
-    pickColor(pick === 'color' ? 'Barva písmen' : t.effect === 'box' ? 'Barva podkladu' : 'Barva okraje', t[pick], (b) => {
+    const was = t[pick];
+    const title = pick === 'color' ? 'Barva písmen' : { box: 'Barva podkladu', shadow: 'Barva stínu' }[t.effect] ?? 'Barva obrysu';
+    pickColor(title, was, (b) => {
       t[pick] = b;
       renderTextCards();
       requestRender();
       changed();
-    });
+    }, { preview: (b) => { t[pick] = b ?? was; requestRender(); } });
   } else if (es) {
     t.effectSize = Math.min(6, Math.max(1, t.effectSize + Number(es)));
     e.target.closest('.stepper').querySelector('output').textContent = String(t.effectSize);
@@ -2275,10 +2279,33 @@ $('#add-text').addEventListener('click', () => {
 });
 
 // ---------- výběr barvy ----------
-function pickColor(title, current, onPick, { transparent = false } = {}) {
+/**
+ * Výběr barvy z mřížky. preview(byte) = barva jen na zkoušku (najetí myší, šipky), preview(null) = zpátky
+ * na původní; v náhledu je tak hned vidět, jak barva vyjde, a bez kliknutí se nic nezmění.
+ */
+function pickColor(title, current, onPick, { transparent = false, preview = null } = {}) {
   const dlg = $('#picker');
   const grid = $('#picker-grid');
   const hover = $('#picker-hover');
+  let opening = true; // první zaměření při otevření není zkouška
+  let tried = false;
+  let picked = false;
+  const tryOn = (byte) => {
+    if (!preview || opening) return;
+    tried = true;
+    preview(byte);
+  };
+  const choose = (byte) => {
+    picked = true;
+    grid.onpointerleave = null; // zavřením mřížka zmizí zpod myši a odchod by barvu vrátil
+    dlg.close();
+    onPick(byte);
+  };
+  grid.onpointerleave = (e) => { if (tried && !picked && e.pointerType === 'mouse') { tried = false; preview(null); } };
+  dlg.addEventListener('close', () => {
+    grid.onpointerleave = null;
+    if (tried && !picked) preview(null);
+  }, { once: true });
   $('#picker-title').textContent = title;
   const shades = [3, 0, 1, 2].filter((s) => PALETTE_MODES[state.mode].shades.includes(s));
   const cur = current < 0 ? -1 : inMode(current);
@@ -2289,10 +2316,10 @@ function pickColor(title, current, onPick, { transparent = false } = {}) {
     b.className = 'none';
     b.textContent = 'Průhledná';
     if (cur < 0) b.classList.add('on');
-    const show = () => { hover.textContent = 'Průhledná: v rámečku prosvitne jeho hnědé pozadí, v neviditelném rámečku zeď.'; };
-    b.addEventListener('pointerenter', show);
-    b.addEventListener('focus', show);
-    b.addEventListener('click', () => { dlg.close(); onPick(-1); });
+    const show = (test) => { hover.textContent = 'Průhledná: v rámečku prosvitne jeho hnědé pozadí, v neviditelném rámečku zeď.'; if (test) tryOn(-1); };
+    b.addEventListener('pointerenter', (e) => show(e.pointerType === 'mouse'));
+    b.addEventListener('focus', () => show(true));
+    b.addEventListener('click', () => choose(-1));
     grid.append(b);
   }
   for (const [id] of BASE_COLORS) {
@@ -2304,16 +2331,18 @@ function pickColor(title, current, onPick, { transparent = false } = {}) {
       const label = `${c.name}, ${SHADE_NAMES[sh]}`;
       b.setAttribute('aria-label', label);
       if (c.byte === cur) b.classList.add('on');
-      const show = () => { hover.textContent = `${label} · blok ${c.block}`; };
-      b.addEventListener('pointerenter', show);
-      b.addEventListener('focus', show);
-      b.addEventListener('click', () => { dlg.close(); onPick(c.byte); });
+      // zkouší se myší a šipkami; prstem by se barvy střídaly už při posouvání mřížky
+      const show = (test) => { hover.textContent = `${label} · blok ${c.block}`; if (test) tryOn(c.byte); };
+      b.addEventListener('pointerenter', (e) => show(e.pointerType === 'mouse'));
+      b.addEventListener('focus', () => show(true));
+      b.addEventListener('click', () => choose(c.byte));
       grid.append(b);
     }
   }
   hover.textContent = ' ';
   dlg.showModal();
   (grid.querySelector('.on') ?? grid.firstElementChild)?.focus();
+  opening = false;
 }
 
 // šipky v mřížce barev: vlevo a vpravo o políčko, nahoru a dolů na nejbližší políčko v sousední řadě

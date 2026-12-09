@@ -130,6 +130,7 @@ button { cursor: pointer; }
 .viewer { container-type: inline-size; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 10px; }
 .view-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .seg { display: inline-flex; padding: 3px; border-radius: 11px; background: var(--paper); border: 1px solid var(--line); }
+.field > .seg { display: flex; width: max-content; margin-top: 4px; } /* popisek vždy nad přepínačem */
 .seg button { border: 0; background: transparent; padding: 5px 11px; border-radius: 8px; font-weight: 600; font-size: 14px; color: var(--muted); }
 .seg button[aria-pressed='true'] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
 .zoom, .history { display: inline-flex; align-items: center; gap: 2px; }
@@ -357,5 +358,5 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
   .seg button { padding: 5px 8px; }
 }
 .touch-only { display: none; }
-@media (hover: none) and (pointer: coarse) { .help-keys { display: none; } .touch-only { display: list-item; } }
+@media (hover: none) and (pointer: coarse) { .help-keys { display: none; } .touch-only { display: list-item; } .mouse-only { display: none; } }
 @media (prefers-reduced-motion: reduce) { .template, .recent-open, summary::before { transition: none; } .template:hover, .recent-open:hover { transform: none; } }
