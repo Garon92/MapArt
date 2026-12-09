@@ -309,6 +309,12 @@
         <summary>Stáhnout</summary>
         <button class="btn primary wide" type="button" id="export">Stáhnout soubor .mapart.json</button>
         <button class="btn wide" type="button" id="share" hidden>Poslat soubor…</button>
+        <div class="field">Obrázek
+          <div class="seg" role="group" aria-label="Jaký obrázek">
+            <button type="button" data-png="maps" aria-pressed="true" title="Jen body map, třeba pro ukázku nebo tisk">Jen mapy</button>
+            <button type="button" data-png="wall" aria-pressed="false" title="Mapy pověšené na zdi vybrané v pohledu Na zdi, třeba pro poslání rodině">Na zdi</button>
+          </div>
+        </div>
         <div class="row two export-img">
           <button class="btn" type="button" id="export-png" title="Obrázek map pro ukázku, třeba do zprávy. Mapy se z něj nevyrábí.">Stáhnout PNG</button>
           <button class="btn" type="button" id="copy-png" hidden title="Obrázek map do schránky, pak ho jde vložit do zprávy">Kopírovat obrázek</button>
@@ -438,7 +444,7 @@
       <ul class="help-tips">
         <li>Stažený soubor jde kdykoli znovu otevřít a upravit přes <em>Otevřít soubor</em>.</li>
         <li>Mapy pověs do rámečků podle popisku, u každé je řádek a sloupec. V tmavém místě mapy ztmavnou, zářící rámeček je ukáže vždy naplno.</li>
-        <li>V pohledu <em>Na zdi</em> jde vybrat zeď (kamenné cihly, cihly, prkna, křemen), ať vidíš, jak mapy sednou na tu tvoji.</li>
+        <li>V pohledu <em>Na zdi</em> jde vybrat zeď (kamenné cihly, cihly, prkna, křemen), ať vidíš, jak mapy sednou na tu tvoji. Obrázek <em>Na zdi</em> v části Stáhnout ji ukáže i těm, komu ho pošleš.</li>
       </ul>
       <div class="help-keys">
       <h3>Klávesové zkratky</h3>

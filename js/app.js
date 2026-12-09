@@ -768,7 +768,8 @@ const FRAME_TEX = (() => {
 const WALLS = { gray: 'Šedá', stonebrick: 'Kamenné cihly', brick: 'Cihly', oak: 'Dubová prkna', spruce: 'Smrková prkna', quartz: 'Křemen' };
 const WALL_KEY = 'mapart-wall';
 
-function wallTexture(kind) {
+/** Dlaždice zdi 16 × 16 (šedá je jen šum, barvu jí dává podklad). */
+function wallTile(kind) {
   const c = document.createElement('canvas');
   c.width = c.height = 16;
   const x = c.getContext('2d');
@@ -782,7 +783,7 @@ function wallTexture(kind) {
         x.fillRect(tx, ty, 1, 1);
       }
     }
-    return `url(${c.toDataURL()})`;
+    return c;
   }
   const px = new ImageData(16, 16);
   const put = (tx, ty, [r, g, b], f) => {
@@ -811,8 +812,9 @@ function wallTexture(kind) {
     }
   }
   x.putImageData(px, 0, 0);
-  return `url(${c.toDataURL()})`;
+  return c;
 }
+const wallTexture = (kind) => `url(${wallTile(kind).toDataURL()})`;
 
 let wallKind = 'gray';
 try { wallKind = localStorage.getItem(WALL_KEY) || 'gray'; } catch { /* soukromé okno */ }
@@ -2861,7 +2863,64 @@ async function pngBlob() {
   return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG se nepovedl.'))), 'image/png'));
 }
 
+let pngKind = 'maps'; // obrázek ke stažení: 'maps' jen mapy, 'wall' mapy na zdi
+try { if (localStorage.getItem('mapart-png') === 'wall') pngKind = 'wall'; } catch { /* soukromé okno */ }
+function syncPngKind() {
+  $$('[data-png]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.png === pngKind)));
+}
+syncPngKind();
+$$('[data-png]').forEach((b) => b.addEventListener('click', () => {
+  pngKind = b.dataset.png;
+  try { localStorage.setItem('mapart-png', pngKind); } catch { /* nevadí */ }
+  syncPngKind();
+}));
+const pngName = () => `${baseName()}${pngKind === 'wall' ? '-na-zdi' : ''}.png`;
+
 function pngCanvas() {
+  return pngKind === 'wall' ? wallCanvas() : mapsCanvas();
+}
+
+/**
+ * Mapy na zdi jako v pohledu Na zdi: kolem půl kostky vybrané zdi, rámečky (nebo neviditelné)
+ * podle náhledu. Kostky sedí na hrany map, zvětšení je celým násobkem, ať jsou body ostré.
+ */
+function wallCanvas() {
+  const { W, H } = result;
+  const cols = W / MAP, rows = H / MAP;
+  const k = Math.max(1, Math.floor(1536 / ((Math.max(cols, rows) + 1) * MAP)));
+  const B = MAP * k, m = B / 2; // kostka a okraj v bodech obrázku
+  const c = document.createElement('canvas');
+  c.width = W * k + 2 * m; c.height = H * k + 2 * m;
+  const x = c.getContext('2d');
+  x.imageSmoothingEnabled = false;
+  const tile = wallTile(wallKind);
+  const gray = wallKind === 'gray';
+  if (gray) { x.fillStyle = '#6e6a64'; x.fillRect(0, 0, c.width, c.height); }
+  for (let by = -1; by <= rows; by++) for (let bx = -1; bx <= cols; bx++) x.drawImage(tile, m + bx * B, m + by * B, B, B);
+  if (gray) {
+    // spáry mezi kostkami jako v náhledu
+    const t = Math.max(2, Math.round(B / 64));
+    x.fillStyle = '#625e58';
+    for (let i = 0; i <= cols; i++) x.fillRect(m + i * B - t / 2, 0, t, c.height);
+    for (let i = 0; i <= rows; i++) x.fillRect(0, m + i * B - t / 2, c.width, t);
+  }
+  const src = document.createElement('canvas');
+  src.width = W; src.height = H;
+  src.getContext('2d').putImageData(new ImageData(invisibleFrames ? result.rgba : withFrames(result.rgba, W, H), W, H), 0, 0);
+  if (!invisibleFrames) {
+    x.save();
+    x.shadowColor = 'rgb(0 0 0 / .42)';
+    x.shadowBlur = B * 0.08;
+    x.shadowOffsetY = B * 0.03;
+    x.fillStyle = '#000';
+    x.fillRect(m, m, W * k, H * k);
+    x.restore();
+  }
+  x.drawImage(src, m, m, W * k, H * k);
+  return c;
+}
+
+function mapsCanvas() {
   const { W, H } = result;
   const k = Math.max(1, Math.floor(2048 / Math.max(W, H)));
   const src = document.createElement('canvas');
@@ -2886,7 +2945,7 @@ function pngFileNow(name) {
 
 $('#export-png').addEventListener('click', async () => {
   if (!result) return;
-  download(await pngBlob(), `${baseName()}.png`);
+  download(await pngBlob(), pngName());
 });
 
 // Kopírování do schránky, ať jde obrázek rovnou vložit do zprávy. Safari chce položku hned při kliknutí,
@@ -2915,7 +2974,7 @@ if (canSharePng) {
 }
 $('#share-png').addEventListener('click', async () => {
   if (!result) return;
-  const name = `${baseName()}.png`;
+  const name = pngName();
   const file = isFresh() ? pngFileNow(name) : new File([await pngBlob()], name, { type: 'image/png' });
   try {
     await navigator.share({ files: [file], title: state.item.name.trim() || 'Mapy do Minecraftu' });
