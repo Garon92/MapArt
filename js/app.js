@@ -150,8 +150,13 @@ function plural(n, one, few, many) {
 // ---------- zdrojový obrázek ----------
 function decodeImage(url) {
   const img = new Image();
+  const loaded = new Promise((resolve, reject) => {
+    img.onload = resolve;
+    img.onerror = reject;
+  });
   img.src = url;
-  return img.decode().then(() => img, () => {
+  // decode() v kartě, která není vidět, umí čekat až do zobrazení; načtení stačí
+  return Promise.race([loaded, img.decode()]).then(() => img, () => {
     throw new Error('Tenhle obrázek prohlížeč neumí otevřít. Ulož ho jako PNG nebo JPG a zkus to znovu.');
   });
 }
@@ -523,8 +528,10 @@ function encodePaint() {
   return runs;
 }
 
+let lineFrom = null;  // poslední bod tahu, odkud vede rovná čára se Shiftem
 function decodePaint(runs) {
   paintCount = decodeLayer(paintLayer, runs);
+  lineFrom = null; // po zpět, otevření nebo smazání úprav začíná rovná čára znovu
 }
 
 /** Nastaví celý stav (i vrstvu kreslení). */
@@ -718,6 +725,7 @@ function drawOverlay(cw, ch) {
     const p = 2 * k;
     parts.push(`<rect class="sel" x="${box.x0 - p}" y="${box.y0 - p}" width="${box.x1 - box.x0 + 2 * p}" height="${box.y1 - box.y0 + 2 * p}"/>`);
   }
+  parts.push('<g id="line-preview" style="display:none"><line class="ruler-b"/><line class="ruler-w"/></g>');
   parts.push('<rect id="brush" class="brush" x="0" y="0" width="1" height="1" style="display:none"/>');
   svg.innerHTML = parts.join('');
   updateBrush();
@@ -788,6 +796,7 @@ let pan = null;      // posun pohledu (mezerník nebo prostřední tlačítko)
 let spaceHeld = false;
 let hoverPx = null;
 let wheelAcc = 0;
+let shiftDown = false;
 
 const PAINT_TOOLS = ['pencil', 'eraser', 'fill', 'picker'];
 
@@ -831,6 +840,7 @@ function finishPaint() {
 
 function endStroke() {
   if (!stroke) return;
+  lineFrom = stroke.last;
   stroke = null;
   finishPaint();
 }
@@ -870,7 +880,9 @@ viewCanvas.addEventListener('pointerdown', (e) => {
     }
     stroke = { last: q, value: paintValue() };
     paintCount = Math.max(paintCount, 1);
-    stamp(q.x, q.y, stroke.value);
+    if (e.shiftKey && lineFrom) line(lineFrom, q, (x, y) => stamp(x, y, stroke.value)); // rovná čára od posledního bodu
+    else stamp(q.x, q.y, stroke.value);
+    updateBrush();
     requestRender();
     return;
   }
@@ -925,6 +937,7 @@ viewCanvas.addEventListener('pointermove', (e) => {
     hoverInfo(e);
     const q = result ? pixelAt(e) : null;
     hoverPx = q && inside(q) ? q : null;
+    shiftDown = e.shiftKey;
     updateBrush();
     return;
   }
@@ -1025,6 +1038,15 @@ function updateBrush() {
   if (!r) return;
   const show = Boolean(hoverPx) && tool !== 'move' && !pan && view !== 'compare';
   r.style.display = show ? '' : 'none';
+  const ruler = $('#line-preview');
+  const straight = show && shiftDown && !stroke && lineFrom && (tool === 'pencil' || tool === 'eraser');
+  ruler.style.display = straight ? '' : 'none';
+  if (straight) {
+    for (const l of ruler.children) {
+      l.setAttribute('x1', lineFrom.x + 0.5); l.setAttribute('y1', lineFrom.y + 0.5);
+      l.setAttribute('x2', hoverPx.x + 0.5); l.setAttribute('y2', hoverPx.y + 0.5);
+    }
+  }
   if (!show) return;
   const size = tool === 'pencil' || tool === 'eraser' ? brush : 1;
   const o = Math.floor((size - 1) / 2);
@@ -1339,6 +1361,20 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === '0') { autoView = true; layoutView(); }
   else return;
   e.preventDefault();
+});
+// Shift ukazuje, kudy povede rovná čára, i když se myš nehne
+function trackShift(e) {
+  const down = e.type === 'keydown';
+  if (e.key !== 'Shift' || down === shiftDown) return;
+  shiftDown = down;
+  updateBrush();
+}
+document.addEventListener('keydown', trackShift);
+document.addEventListener('keyup', trackShift);
+window.addEventListener('blur', () => {
+  if (!shiftDown) return;
+  shiftDown = false;
+  updateBrush();
 });
 document.addEventListener('keyup', (e) => {
   if (e.code !== 'Space') return;
