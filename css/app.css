@@ -287,6 +287,12 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 .sym-seg { display: inline-flex; gap: 2px; }
 .sym-seg button { min-width: 28px; height: 26px; padding: 0 4px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); font-size: 15px; line-height: 1; font-weight: 500; }
 .sym-seg button:hover { background: var(--hover); color: var(--ink); }
+.symbol-group { margin: 10px 0 6px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.symbol-group:first-child { margin-top: 2px; }
+.symbol-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+.symbol-btn { display: grid; justify-items: center; gap: 5px; padding: 10px 4px 7px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; }
+.symbol-btn:hover { border-color: var(--accent); }
+.symbol-btn svg { display: block; }
 .text-warn { margin-top: 6px; font-weight: 500; }
 .btn.danger { color: #b3261e; margin-left: auto; }
 :root[data-theme='dark'] .btn.danger { color: #ff8a80; }

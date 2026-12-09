@@ -2,7 +2,7 @@
 import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, RGBA32, colorOfByte } from './palette.js';
 import { MAP, DITHERS, quantize, adjust, sharpen, cutBackground, nearestByte, bytesToRgba, paintText, colorCounts, topColorShare } from './convert.js';
 import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
-import { pixelTextMask, missingChars } from './pixelfont.js';
+import { pixelTextMask, missingChars, glyph, SYMBOL_GROUPS } from './pixelfont.js';
 import { LAYER, encodeLayer, decodeLayer, line, region } from './paint.js';
 import { frontView, looksSlim, findSkin } from './skin.js';
 import * as store from './store.js';
@@ -2194,7 +2194,7 @@ function textCard(t, i) {
   el.innerHTML = `
     <div class="field">
       <div class="field-head"><label for="tx-${i}">Text</label>
-        <span class="sym-seg" role="group" aria-label="Vložit znak">${SYMBOLS.map(([ch, name]) => `<button type="button" data-sym="${ch}" aria-label="Vložit ${name}" title="Vložit ${name}">${ch}</button>`).join('')}</span>
+        <span class="sym-seg" role="group" aria-label="Vložit znak">${SYMBOLS.map(([ch, name]) => `<button type="button" data-sym="${ch}" aria-label="Vložit ${name}" title="Vložit ${name}">${ch}</button>`).join('')}<button type="button" data-act="symbols" aria-haspopup="dialog" aria-label="Další znaky" title="Další znaky: kytka, dort, dárek, diamant, meč, krumpáč, domek…">⋯</button></span>
       </div>
       <textarea id="tx-${i}" rows="2" maxlength="200" data-k="text" spellcheck="false" aria-describedby="txw-${i}"></textarea>
       <p class="hint warn text-warn" id="txw-${i}" hidden></p>
@@ -2266,6 +2266,48 @@ function syncEffect(card, t) {
 // Znaky, které jdou vložit tlačítkem (z klávesnice počítače se píšou špatně). Pixelové písmo je má
 // a umí i emoji z mobilu: ❤️ nakreslí jako ♥, ⭐ jako ★, 🙂 jako ☺.
 const SYMBOLS = [['♥', 'srdce'], ['★', 'hvězdu'], ['☺', 'smajlík'], ['♫', 'noty'], ['✓', 'fajfku'], ['→', 'šipku']];
+
+/** Vloží znak tam, kde byl kurzor (nebo místo označeného textu), a vrátí kurzor za něj. */
+function insertSymbol(area, sym) {
+  if (!area?.isConnected) return;
+  const { selectionStart: a, selectionEnd: b } = area;
+  if (area.value.length - (b - a) + sym.length > area.maxLength) return;
+  area.setRangeText(sym, a, b, 'end');
+  area.focus();
+  area.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/** Znak pixelového písma jako SVG v barvě textu: v nabídce je vidět přesně to, co bude na mapě. */
+function glyphSvg(ch, size = 28) {
+  const g = glyph(ch);
+  const w = Math.max(7, g.w);
+  const d = g.px.map(([x, y]) => `M${x} ${y}h1v1h-1z`).join('');
+  return `<svg viewBox="0 0 ${w} 7" width="${Math.round((size * w) / 7)}" height="${size}" shape-rendering="crispEdges" aria-hidden="true"><path d="${d}" fill="currentColor"/></svg>`;
+}
+
+// Další znaky: nabídka s náhledem v pixelovém písmu, vkládá se do nápisu, ze kterého se otevřela
+let symbolArea = null;
+function openSymbols(area) {
+  const grid = $('#symbol-grid');
+  if (!grid.childElementCount) {
+    grid.innerHTML = SYMBOL_GROUPS.map(([title, list]) => `<h4 class="symbol-group">${title}</h4><div class="symbol-list">${
+      list.map(([ch, name]) => `<button type="button" class="symbol-btn" data-ch="${ch}" title="Vložit: ${name}">${glyphSvg(ch)}<span>${name}</span></button>`).join('')
+    }</div>`).join('');
+  }
+  symbolArea = area;
+  $('#symbol-dialog').showModal();
+}
+$('#symbol-grid').addEventListener('click', (e) => {
+  const ch = e.target.closest('[data-ch]')?.dataset.ch;
+  if (!ch) return;
+  $('#symbol-dialog').close();
+  insertSymbol(symbolArea, ch);
+});
+$('#symbol-dialog [data-close]').addEventListener('click', () => $('#symbol-dialog').close());
+$('#symbol-dialog').addEventListener('close', () => {
+  // zavřeno bez výběru: zpátky do nápisu, ať jde psát dál
+  if (symbolArea?.isConnected && document.activeElement !== symbolArea) symbolArea.focus({ preventScroll: true });
+});
 
 function syncMissing(card, t) {
   const miss = t.font === 'pixel' ? missingChars(t.text) : [];
@@ -2349,13 +2391,9 @@ $('#texts').addEventListener('click', (e) => {
   const align = e.target.closest('[data-align]')?.dataset.align;
   const sym = e.target.closest('[data-sym]')?.dataset.sym;
   if (sym) {
-    // vloží znak tam, kde byl kurzor (nebo místo označeného textu), a vrátí kurzor za něj
-    const area = $('textarea', e.target.closest('.text-card'));
-    const { selectionStart: a, selectionEnd: b } = area;
-    if (area.value.length - (b - a) + sym.length > area.maxLength) return;
-    area.setRangeText(sym, a, b, 'end');
-    area.focus();
-    area.dispatchEvent(new Event('input', { bubbles: true }));
+    insertSymbol($('textarea', e.target.closest('.text-card')), sym);
+  } else if (act === 'symbols') {
+    openSymbols($('textarea', e.target.closest('.text-card')));
   } else if (align) {
     t.align = align;
     syncAlign(e.target.closest('.text-card'), t);

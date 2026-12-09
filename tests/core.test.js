@@ -160,6 +160,22 @@ test('pixelové písmo: emoji z mobilu, uvozovky z telefonu a symboly', async ()
   for (const ch of '[]{}\\|^$☺♫✓→←↑↓') assert.notDeepEqual(glyph(ch), glyph('?'), ch);
 });
 
+test('pixelové písmo: všechny znaky z nabídky a jejich emoji', async () => {
+  const { glyph, missingChars, SYMBOL_GROUPS } = await import('../js/pixelfont.js');
+  const all = SYMBOL_GROUPS.flatMap(([, list]) => list.map(([ch]) => ch));
+  assert.equal(new Set(all).size, all.length, 'znak dvakrát');
+  assert.deepEqual(missingChars(all.join('')), []);
+  for (const ch of all) {
+    const g = glyph(ch);
+    assert.ok(g.w <= 7 && g.px.every(([, y]) => y >= 0 && y < 7), ch); // vejde se do výšky verzálek
+  }
+  assert.deepEqual(glyph('💎'), glyph('♦'));
+  assert.deepEqual(glyph('🍰'), glyph('🎂'));
+  assert.deepEqual(glyph('🏠'), glyph('⌂'));
+  assert.deepEqual(glyph('❌'), glyph('✖'));
+  assert.deepEqual(missingChars('☀️ ⚠️ ✉️ 🗡 🌸 🎁'), []);
+});
+
 test('obrys a stín kolem písmen', async () => {
   const { paintText, dilate, shiftMask } = await import('../js/convert.js');
   const w = 6, h = 6;
