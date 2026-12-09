@@ -1,5 +1,5 @@
 // MapArt: obrázek na mapy do Minecraftu. Všechno běží v prohlížeči, obrázek nikam neodchází.
-import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, colorOfByte } from './palette.js';
+import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, RGBA32, colorOfByte } from './palette.js';
 import { MAP, DITHERS, quantize, adjust, sharpen, cutBackground, nearestByte, bytesToRgba, paintText, colorCounts, topColorShare } from './convert.js';
 import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
 import { pixelTextMask, missingChars } from './pixelfont.js';
@@ -43,6 +43,9 @@ let state = defaults();
 let source = null;   // { id, url, name, img, w, h, mips }
 let sourceIds = 0;
 let fontsVersion = 0;
+let dirty = null;    // tah tužkou: body změněné od posledního snímku { x0, y0, x1, y1 }
+let strokeQueued = false;
+let img = null;      // převedený obrázek bez nápisů: { key, W, H, bytes, orig } (nápisy se kreslí zvlášť, převod je pomalý)
 let base = null;     // výsledek bez ručních úprav: { key, W, H, bytes, orig, boxes }
 const paintLayer = new Uint8Array(LAYER * LAYER); // 0 = bez úpravy, 1 = průhledná, jinak barva
 let paintCount = 0;
@@ -282,22 +285,21 @@ function drawSource(W, H, st, s) {
   wctx.restore();
 }
 
+/**
+ * Maska nápisu jen v okolí písmen, ať se u velkých obrázků nepracuje s celou plochou.
+ * Vrací { box, ox, oy, mw, mh, mask }: box je těsný obdélník bodů nápisu v mapě,
+ * mask (mw × mh) začíná v mapě na ox, oy a body mimo mapu v ní nejsou.
+ */
 function textMask(t, W, H) {
   if (!t.text.trim()) return null;
   const cx = Math.round(t.x * W), cy = Math.round(t.y * H);
-  const mask = new Uint8Array(W * H);
+  let ox, oy, mw, mh, on;
   if (t.font === 'pixel') {
     const m = pixelTextMask(t.text, t.size, t.align);
-    const left = cx - Math.floor(m.w / 2);
-    const top = cy - Math.floor(m.capBlock / 2) - m.capTop;
-    for (let y = 0; y < m.h; y++) {
-      const yy = top + y;
-      if (yy < 0 || yy >= H) continue;
-      for (let x = 0; x < m.w; x++) {
-        const xx = left + x;
-        if (xx >= 0 && xx < W && m.mask[y * m.w + x]) mask[yy * W + xx] = 1;
-      }
-    }
+    ox = cx - Math.floor(m.w / 2);
+    oy = cy - Math.floor(m.capBlock / 2) - m.capTop;
+    mw = m.w; mh = m.h;
+    on = (i) => m.mask[i];
   } else {
     const css = FONTS[t.font].css.replace('{s}', t.size);
     if (!fontsReady.has(css)) {
@@ -305,7 +307,6 @@ function textMask(t, W, H) {
       document.fonts?.load(css, 'AÁČŽ').then(() => { fontsVersion++; requestRender(); }, () => {});
     }
     if (textCanvas.width !== W || textCanvas.height !== H) { textCanvas.width = W; textCanvas.height = H; }
-    tctx.clearRect(0, 0, W, H);
     tctx.font = css;
     tctx.textAlign = t.align ?? 'center';
     tctx.textBaseline = 'alphabetic';
@@ -313,26 +314,46 @@ function textMask(t, W, H) {
     const lines = t.text.split('\n');
     const cap = tctx.measureText('H').actualBoundingBoxAscent || t.size * 0.7;
     const lh = Math.round(t.size * 1.2);
-    let base = Math.round(cy - ((lines.length - 1) * lh + cap) / 2 + cap);
+    const first = Math.round(cy - ((lines.length - 1) * lh + cap) / 2 + cap);
     // zarovnání řádků uvnitř bloku, blok sám zůstane na svém místě
     const half = t.align === 'left' || t.align === 'right' ? Math.max(...lines.map((l) => tctx.measureText(l).width)) / 2 : 0;
     const ax = t.align === 'left' ? cx - half : t.align === 'right' ? cx + half : cx;
-    for (const line of lines) { tctx.fillText(line, ax, base); base += lh; }
-    const a = tctx.getImageData(0, 0, W, H).data;
-    for (let i = 0; i < mask.length; i++) if (a[i * 4 + 3] >= 128) mask[i] = 1;
+    // kam písmena sahají (s rezervou na vyhlazené okraje); jen tahle část plátna se čte zpátky
+    let l = Infinity, r = -Infinity, top = Infinity, bottom = -Infinity;
+    lines.forEach((line, i) => {
+      const mt = tctx.measureText(line);
+      const b = first + i * lh;
+      l = Math.min(l, ax - mt.actualBoundingBoxLeft);
+      r = Math.max(r, ax + mt.actualBoundingBoxRight);
+      top = Math.min(top, b - mt.actualBoundingBoxAscent);
+      bottom = Math.max(bottom, b + mt.actualBoundingBoxDescent);
+    });
+    ox = Math.max(0, Math.floor(l) - 3);
+    oy = Math.max(0, Math.floor(top) - 3);
+    mw = Math.min(W, Math.ceil(r) + 3) - ox;
+    mh = Math.min(H, Math.ceil(bottom) + 3) - oy;
+    if (!(mw > 0 && mh > 0)) return { box: null };
+    tctx.clearRect(ox, oy, mw, mh);
+    lines.forEach((line, i) => tctx.fillText(line, ax, first + i * lh));
+    const a = tctx.getImageData(ox, oy, mw, mh).data;
+    on = (i) => a[i * 4 + 3] >= 128;
   }
+  const mask = new Uint8Array(mw * mh);
   let x0 = W, y0 = H, x1 = -1, y1 = -1;
-  for (let y = 0; y < H; y++) {
-    const row = y * W;
-    for (let x = 0; x < W; x++) {
-      if (!mask[row + x]) continue;
-      if (x < x0) x0 = x;
-      if (x > x1) x1 = x;
-      if (y < y0) y0 = y;
-      y1 = y;
+  for (let y = 0; y < mh; y++) {
+    const yy = oy + y;
+    if (yy < 0 || yy >= H) continue;
+    for (let x = 0; x < mw; x++) {
+      const xx = ox + x;
+      if (xx < 0 || xx >= W || !on(y * mw + x)) continue;
+      mask[y * mw + x] = 1;
+      if (xx < x0) x0 = xx;
+      if (xx > x1) x1 = xx;
+      if (yy < y0) y0 = yy;
+      y1 = yy;
     }
   }
-  return { mask, box: x1 < 0 ? null : { x0, y0, x1: x1 + 1, y1: y1 + 1 } };
+  return { ox, oy, mw, mh, mask, box: x1 < 0 ? null : { x0, y0, x1: x1 + 1, y1: y1 + 1 } };
 }
 
 let renderQueued = false;
@@ -342,10 +363,15 @@ function requestRender() {
   requestAnimationFrame(() => { renderQueued = false; render(); });
 }
 
+/** Klíč převodu obrázku: všechno kromě nápisů, ručních úprav, názvu a hráče. */
+function imageKey() {
+  const { item, player, paint, texts, ...rest } = state;
+  return `${source?.id ?? 0}|${JSON.stringify(rest)}`;
+}
+
 /** Klíč všeho, na čem závisí základ obrázku (bez ručních úprav, názvu a hráče). */
 function baseKey() {
-  const { item, player, paint, ...rest } = state;
-  return `${source?.id ?? 0}|${fontsVersion}|${JSON.stringify(rest)}`;
+  return `${imageKey()}|${fontsVersion}|${JSON.stringify(state.texts)}`;
 }
 
 // Převod barev je nejpomalejší krok. U velkých obrázků běží ve vlastním vlákně, ať se stránka nesekne,
@@ -367,19 +393,27 @@ const waiters = [];
 function render() {
   const key = baseKey();
   if (base && base.key === key) { compose(); return; }
+  const ik = imageKey();
+  // změnily se jen nápisy: obrázek pod nimi je hotový, převádět ho znovu není potřeba
+  if (img && img.key === ik) {
+    base = withTexts(img, state);
+    compose();
+    return;
+  }
   const W = state.columns * MAP, H = state.rows * MAP;
   if (!worker || W * H < ASYNC_FROM) {
     job = null;
     clearTimeout(busyTimer);
     $('#viewer').classList.remove('busy');
-    base = { key, ...computeBase(state, source) };
+    img = { key: ik, ...computeImage(state, source) };
+    base = withTexts(img, state);
     compose();
     return;
   }
   if (job) return; // až doběhne, spočítá se nejnovější stav
   const st = structuredClone(state);
   const prep = prepareBase(st, source, false);
-  job = { id: ++jobSeq, key, st, prep };
+  job = { id: ++jobSeq, key: ik, st, prep };
   // doostření a úpravy barev udělá vlákno a upravený obrázek vrátí
   const filters = { sharpen: st.sharpen, brightness: st.brightness, contrast: st.contrast, saturation: st.saturation };
   worker.postMessage({ id: job.id, rgba: prep.rgba, W, H, opts: quantizeOpts(st), filters }, [prep.rgba.buffer]);
@@ -393,7 +427,10 @@ function finishJob({ id, bytes, rgba }) {
   job = null;
   clearTimeout(busyTimer);
   $('#viewer').classList.remove('busy');
-  base = { key: j.key, ...finishBase(j.st, { ...j.prep, rgba }, bytes) };
+  // mezitím se obrázek vrátil do stavu, který už je spočítaný: tenhle výsledek je navíc
+  if (img && img.key === imageKey() && j.key !== img.key) { render(); return; }
+  img = { key: j.key, ...finishImage(j.st, { ...j.prep, rgba }, bytes) };
+  base = withTexts(img, state); // nápisy vždy podle současného stavu, i na mezivýsledku
   compose();
   if (base.key !== baseKey()) render();
 }
@@ -423,6 +460,7 @@ function modeMap() {
 }
 
 function compose() {
+  dirty = null;
   const { W, H } = base;
   const bytes = Uint8Array.from(base.bytes);
   if (paintCount) {
@@ -478,8 +516,8 @@ function prepareBase(st, src, filters = true) {
   return { W, H, rgba, bg, bgRgb };
 }
 
-/** Po převodu barev: pozadí, ohraničení a nápisy. */
-function finishBase(st, { W, H, rgba, bg, bgRgb }, bytes) {
+/** Po převodu barev: pozadí a ohraničení. Nápisy kreslí withTexts. */
+function finishImage(st, { W, H, rgba, bg, bgRgb }, bytes) {
   const orig = rgba;
   for (let i = 0; i < bytes.length; i++) {
     if (orig[i * 4 + 3] >= 128) { orig[i * 4 + 3] = 255; continue; }
@@ -503,28 +541,55 @@ function finishBase(st, { W, H, rgba, bg, bgRgb }, bytes) {
       }
     }
   }
+  return { W, H, bytes, orig };
+}
+
+/** Nápisy přes převedený obrázek. Obrázek zůstane, jak je, nápisy jdou do kopie. */
+function withTexts(im, st) {
+  const { W, H } = im;
+  const key = `${im.key}|${fontsVersion}|${JSON.stringify(st.texts)}`;
+  if (!st.texts.length) return { key, W, H, bytes: im.bytes, orig: im.orig, boxes: [] };
+  const bytes = Uint8Array.from(im.bytes);
+  const orig = im.orig.slice();
   const boxes = [];
   for (const t of st.texts) {
     const m = textMask(t, W, H);
     boxes.push(m?.box ?? null);
-    if (!m) continue;
-    const layer = new Uint8Array(W * H);
-    paintText(layer, W, H, m.mask, inModeOf(st.mode, t.color), t.effect, inModeOf(st.mode, t.effectColor), t.effectSize);
-    for (let i = 0; i < layer.length; i++) {
-      const v = layer[i];
-      if (!v) continue;
-      bytes[i] = v;
-      const [r, g, b] = colorOfByte(v).rgb;
-      orig[i * 4] = r; orig[i * 4 + 1] = g; orig[i * 4 + 2] = b; orig[i * 4 + 3] = 255;
+    if (!m?.box) continue;
+    // obrys, stín i podklad sahají nejvýš o šířku okraje a dva body dál než písmena
+    const pad = t.effect === 'none' ? 0 : (t.effectSize ?? 1) + 2;
+    const x0 = Math.max(0, m.box.x0 - pad), y0 = Math.max(0, m.box.y0 - pad);
+    const w = Math.min(W, m.box.x1 + pad) - x0, h = Math.min(H, m.box.y1 + pad) - y0;
+    const local = new Uint8Array(w * h);
+    for (let y = m.box.y0; y < m.box.y1; y++) {
+      for (let x = m.box.x0; x < m.box.x1; x++) {
+        if (m.mask[(y - m.oy) * m.mw + x - m.ox]) local[(y - y0) * w + x - x0] = 1;
+      }
+    }
+    const layer = new Uint8Array(w * h);
+    paintText(layer, w, h, local, inModeOf(st.mode, t.color), t.effect, inModeOf(st.mode, t.effectColor), t.effectSize);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const v = layer[y * w + x];
+        if (!v) continue;
+        const i = (y0 + y) * W + x0 + x;
+        bytes[i] = v;
+        const [r, g, b] = colorOfByte(v).rgb;
+        orig[i * 4] = r; orig[i * 4 + 1] = g; orig[i * 4 + 2] = b; orig[i * 4 + 3] = 255;
+      }
     }
   }
-  return { W, H, bytes, orig, boxes };
+  return { key, W, H, bytes, orig, boxes };
 }
 
 /** Celý základ najednou, bez vlákna (malé obrázky, náhledy šablon). */
 function computeBase(st, src) {
+  return withTexts({ key: '', ...computeImage(st, src) }, st);
+}
+
+function computeImage(st, src) {
   const prep = prepareBase(st, src);
-  return finishBase(st, prep, quantize(prep.rgba, prep.W, prep.H, quantizeOpts(st)));
+  return finishImage(st, prep, quantize(prep.rgba, prep.W, prep.H, quantizeOpts(st)));
 }
 
 // ---------- ruční úpravy bodů ----------
@@ -817,11 +882,64 @@ const paintValue = () => (tool === 'eraser' ? 0 : paintColor < 0 ? 1 : paintColo
 /** Čtvercový štětec se středem v bodě. */
 function stamp(x, y, value) {
   const o = Math.floor((brush - 1) / 2);
+  const xs = Math.max(0, x - o), ys = Math.max(0, y - o);
   const y1 = Math.min(result.H, y - o + brush), x1 = Math.min(result.W, x - o + brush);
-  for (let yy = Math.max(0, y - o); yy < y1; yy++) {
+  for (let yy = ys; yy < y1; yy++) {
     const row = yy * LAYER;
-    for (let xx = Math.max(0, x - o); xx < x1; xx++) paintLayer[row + xx] = value;
+    for (let xx = xs; xx < x1; xx++) paintLayer[row + xx] = value;
   }
+  if (x1 > xs && y1 > ys) {
+    if (!dirty) dirty = { x0: xs, y0: ys, x1, y1 };
+    else {
+      dirty.x0 = Math.min(dirty.x0, xs); dirty.y0 = Math.min(dirty.y0, ys);
+      dirty.x1 = Math.max(dirty.x1, x1); dirty.y1 = Math.max(dirty.y1, y1);
+    }
+  }
+}
+
+// Během tahu se překreslí jen body, kterých se tah dotkl. Celý obraz (počty a seznam barev,
+// informace pod náhledem) se přepočítá až po puštění, jinak by kreslení u velkých obrázků drhlo.
+function requestStrokeDraw() {
+  if (strokeQueued) return;
+  strokeQueued = true;
+  requestAnimationFrame(() => { strokeQueued = false; drawStroke(); });
+}
+
+function drawStroke() {
+  if (!dirty || !result || !base || base.W !== result.W) return;
+  const { x0, y0, x1, y1 } = dirty;
+  dirty = null;
+  const { W, H, bytes, rgba } = result;
+  const u32 = new Uint32Array(rgba.buffer, rgba.byteOffset, W * H);
+  const mm = modeMap();
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const v = paintLayer[y * LAYER + x];
+      const i = y * W + x;
+      const b = v ? (v === 1 ? 0 : mm[v]) : base.bytes[i];
+      bytes[i] = b;
+      u32[i] = RGBA32[b];
+    }
+  }
+  if (highlight >= 0 || (view !== 'result' && view !== 'frames')) { drawView(); return; }
+  if (view === 'result' || invisibleFrames) {
+    vctx.putImageData(new ImageData(rgba, W, H), 0, 0, x0, y0, x1 - x0, y1 - y0);
+    return;
+  }
+  // na zdi: průhledné body ukážou pozadí rámečku
+  const w = x1 - x0, h = y1 - y0;
+  const part = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) part.set(rgba.subarray(((y0 + y) * W + x0) * 4, ((y0 + y) * W + x1) * 4), y * w * 4);
+  for (let y = 0; y < h; y++) {
+    const row = (((y0 + y) % MAP) >> 3) * 16;
+    for (let x = 0; x < w; x++) {
+      const j = (y * w + x) * 4;
+      if (part[j + 3]) continue;
+      const t = (row + (((x0 + x) % MAP) >> 3)) * 3;
+      part[j] = FRAME_TEX[t]; part[j + 1] = FRAME_TEX[t + 1]; part[j + 2] = FRAME_TEX[t + 2]; part[j + 3] = 255;
+    }
+  }
+  vctx.putImageData(new ImageData(part, w, h), x0, y0);
 }
 
 /** Přebarví souvislou plochu stejné barvy. Vrací počet bodů. */
@@ -889,7 +1007,7 @@ viewCanvas.addEventListener('pointerdown', (e) => {
     if (e.shiftKey && lineFrom) line(lineFrom, q, (x, y) => stamp(x, y, stroke.value)); // rovná čára od posledního bodu
     else stamp(q.x, q.y, stroke.value);
     updateBrush();
-    requestRender();
+    requestStrokeDraw();
     return;
   }
   if (pointers.size === 2 && source) {
@@ -925,7 +1043,7 @@ viewCanvas.addEventListener('pointermove', (e) => {
     stroke.last = q;
     hoverPx = q;
     updateBrush();
-    requestRender();
+    requestStrokeDraw();
     return;
   }
   if (pinch && pointers.size >= 2) {
@@ -2473,6 +2591,13 @@ async function openFile(file) {
   if (!file) return;
   opened = true;
   const heic = /\.(heic|heif)$/i.test(file.name) || /hei[cf]/i.test(file.type);
+  // velká fotka se na pomalejším telefonu otevírá i pár sekund a stránka mezitím stojí:
+  // hláška se proto ukáže hned a vykreslí se dřív, než začne počítání
+  const waiting = `Otevírám ${file.name}…`;
+  if (file.size > 1.5e6) {
+    toast(waiting);
+    await nextPaint();
+  }
   try {
     if (/\.json$/i.test(file.name) || file.type === 'application/json') await openProject(file);
     else if (file.type && !file.type.startsWith('image/') && !heic) {
@@ -2483,8 +2608,16 @@ async function openFile(file) {
       ? 'Fotku ve formátu HEIC z iPhonu tenhle prohlížeč neumí otevřít. Ulož ji jako JPG, nebo ji vyber přímo v iPhonu, ten ji převede sám.'
       : err.message || 'Soubor nejde otevřít.';
     toast(msg, { error: true });
+  } finally {
+    if ($('#toast').textContent === waiting) $('#toast').classList.remove('show');
   }
 }
+
+/** Počká na vykreslení stránky (ve skryté kartě nejvýš 100 ms, tam se nevykresluje). */
+const nextPaint = () => Promise.race([
+  new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))),
+  new Promise((r) => setTimeout(r, 100)),
+]);
 
 $('#pick-btn').addEventListener('click', () => $('#file-image').click());
 $('#image-btn').addEventListener('click', () => $('#file-image').click());
