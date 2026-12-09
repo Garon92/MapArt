@@ -1,6 +1,6 @@
 // MapArt: obrázek na mapy do Minecraftu. Všechno běží v prohlížeči, obrázek nikam neodchází.
 import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, colorOfByte } from './palette.js';
-import { MAP, DITHERS, quantize, adjust, sharpen, cutBackground, nearestByte, bytesToRgba, paintText, colorCounts } from './convert.js';
+import { MAP, DITHERS, quantize, adjust, sharpen, cutBackground, nearestByte, bytesToRgba, paintText, colorCounts, topColorShare } from './convert.js';
 import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
 import { pixelTextMask } from './pixelfont.js';
 import { LAYER, encodeLayer, decodeLayer, line, region } from './paint.js';
@@ -215,7 +215,7 @@ async function loadSource(url, name, size) {
 
 async function setSource(url, name, size) {
   source = await loadSource(url, name, size);
-  store.set('source', { url, name: source.name });
+  store.set('source', { url: source.url, name: source.name }); // velká fotka se uloží už zmenšená
 }
 
 function readDataUrl(file) {
@@ -2311,6 +2311,17 @@ async function svgDataUrl(file) {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
 }
 
+/** Kresba, logo nebo nápis (pár čistých barev), ne fotka. Pozná se na zmenšené kopii do 256 bodů. */
+function looksFlat(src) {
+  const lvl = src.mips.find((m) => Math.max(m.naturalWidth || m.width, m.naturalHeight || m.height) <= 256) ?? src.mips[src.mips.length - 1];
+  const w = lvl.naturalWidth || lvl.width, h = lvl.naturalHeight || lvl.height;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(lvl, 0, 0, w, h);
+  return topColorShare(x.getImageData(0, 0, w, h).data) >= 0.85;
+}
+
 async function openImage(file) {
   const svg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
   const url = svg ? await svgDataUrl(file) : await readDataUrl(file);
@@ -2319,16 +2330,23 @@ async function openImage(file) {
   Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, cutout: false, paint: [] });
   decodePaint([]);
   const small = Math.max(source.w, source.h) <= 160;
+  const flat = !small && looksFlat(source);
   state.pixelArt = small;
-  if (small) state.dither = 'none';
+  // rozptyl: kresbě a logu dělá tečky v plochách, fotce bez něj vzniknou pruhy
+  const ditherOn = !small && !flat && state.dither === 'none';
+  if (small || flat) state.dither = 'none';
+  else if (ditherOn) state.dither = defaults().dither;
   autoView = true;
   showEditor();
   syncPanel();
   render();
   resetHistory();
   saveNow();
-  if (small) toast('Malý obrázek: zapnul jsem ostré pixely a vypnul rozptyl barev.', undoAction(prev));
-  else if (prev) toast(`Nový obrázek: ${source.name}`, undoAction(prev));
+  const note = small ? 'Je malý, zapnul jsem ostré pixely a vypnul rozptyl barev.'
+    : flat ? 'Vypadá jako kresba nebo logo, vypnul jsem rozptyl barev.'
+      : ditherOn ? 'Vypadá jako fotka, zapnul jsem rozptyl barev.' : '';
+  if (prev) toast(`Nový obrázek: ${source.name}. ${note}`.trim(), undoAction(prev));
+  else if (note) toast(note.replace(/^Je malý, /, 'Malý obrázek: ').replace(/^Vypadá jako/, 'Obrázek vypadá jako'));
 }
 
 async function openFile(file) {

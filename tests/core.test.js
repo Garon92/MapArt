@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BASE_COLORS, COLORS, PALETTE_MODES, RGBA32, colorOfByte, isValidByte, shadeRgb, colorsForMode } from '../js/palette.js';
-import { quantize, nearestByte, adjust, applyTextMask, splitTiles, bytesToRgba, colorCounts, MAP, DITHERS, KERNELS, ORDERED } from '../js/convert.js';
+import { quantize, nearestByte, adjust, applyTextMask, splitTiles, bytesToRgba, colorCounts, topColorShare, MAP, DITHERS, KERNELS, ORDERED } from '../js/convert.js';
 import { crc32, toBase64, fromBase64, buildFile, parseFile, joinTiles } from '../js/format.js';
 
 test('paleta má 61 barev × 4 odstíny a odpovídá hře', () => {
@@ -367,4 +367,28 @@ test('ostrost: rovná plocha zůstane, hrana zesílí, průhledné body se nepo�
   assert.equal(holes[4], 120);
   assert.equal(holes[3], 0);
   assert.deepEqual([...sharpen(img([50, 50, 150, 150]), W, H, 0)], [...img([50, 50, 150, 150])]);
+});
+
+test('kresba má pár barev, fotka s přechodem a šumem stovky', () => {
+  const W = 128, H = 96;
+  const flat = new Uint8ClampedArray(W * H * 4);
+  const photo = new Uint8ClampedArray(W * H * 4);
+  let seed = 7;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      // kresba: tři plochy a obrys
+      const edge = x === 40 || y === 50;
+      const c = edge ? [20, 20, 20] : x < 40 ? [230, 57, 70] : y < 50 ? [69, 123, 157] : [241, 250, 238];
+      flat.set([...c, 255], i);
+      // fotka: přechod přes celý obrázek a šum
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      const n = (seed >> 8) % 21 - 10;
+      photo.set([x * 2 + n, 60 + y + n, 200 - x + n, 255], i);
+    }
+  }
+  assert.ok(topColorShare(flat) > 0.95);
+  assert.ok(topColorShare(photo) < 0.5);
+  // skoro celé průhledné se poznat nedá
+  assert.equal(topColorShare(new Uint8ClampedArray(64 * 4)), 0);
 });

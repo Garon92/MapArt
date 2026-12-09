@@ -431,6 +431,26 @@ export function splitTiles(bytes, columns, rows) {
   return tiles;
 }
 
+/**
+ * Jakou část neprůhledných bodů pokryje `top` nejčastějších barev (po 5 bitech na kanál).
+ * Kresba, logo nebo nápis má přes 90 %, fotka nebo barevný přechod kolem poloviny.
+ * Při méně než 256 neprůhledných bodech vrací 0 (nedá se poznat).
+ */
+export function topColorShare(rgba, top = 24) {
+  const hist = new Uint32Array(32768);
+  let n = 0;
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (rgba[i + 3] < 200) continue;
+    hist[((rgba[i] >> 3) << 10) | ((rgba[i + 1] >> 3) << 5) | (rgba[i + 2] >> 3)]++;
+    n++;
+  }
+  if (n < 256) return 0;
+  const sorted = hist.sort();
+  let sum = 0;
+  for (let i = sorted.length - 1; i >= Math.max(0, sorted.length - top); i--) sum += sorted[i];
+  return sum / n;
+}
+
 /** Kolik bodů má jakou barvu (bez průhledných). */
 export function colorCounts(bytes) {
   const counts = new Map();
