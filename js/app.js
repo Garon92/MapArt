@@ -757,7 +757,7 @@ function hoverInfo(e) {
   const c = colorOfByte(result.bytes[y * result.W + x]);
   const n = Math.floor(y / MAP) * state.columns + Math.floor(x / MAP) + 1;
   const where = state.columns * state.rows > 1 ? `mapa ${n}, ` : '';
-  const what = c ? `${c.name}, ${SHADE_NAMES[c.shade]} odstín (blok ${c.block})` : 'průhledné';
+  const what = c ? `${c.name}, ${SHADE_NAMES[c.shade]} (blok ${c.block})` : 'průhledné';
   updateInfo(`${where}bod ${x % MAP} × ${y % MAP}: ${what}`);
 }
 
@@ -2016,6 +2016,8 @@ function colorRow(byte, n) {
   count.className = 'n';
   count.textContent = off && !n ? 'vyřazená' : fmtN(n);
   b.append(sw, what, count);
+  // čtečka by jinak spojila blok a počet do jednoho slova
+  b.setAttribute('aria-label', `${c.name}, ${SHADE_NAMES[c.shade]}, blok ${c.block}, ${off && !n ? 'vyřazená' : `${fmtN(n)} ${plural(n, 'bod', 'body', 'bodů')}`}`);
   li.append(b);
   return li;
 }
