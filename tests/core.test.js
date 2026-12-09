@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BASE_COLORS, COLORS, PALETTE_MODES, RGBA32, colorOfByte, isValidByte, shadeRgb, colorsForMode } from '../js/palette.js';
-import { quantize, nearestByte, adjust, applyTextMask, splitTiles, bytesToRgba, colorCounts, MAP } from '../js/convert.js';
+import { quantize, nearestByte, adjust, applyTextMask, splitTiles, bytesToRgba, colorCounts, MAP, DITHERS, KERNELS, ORDERED } from '../js/convert.js';
 import { crc32, toBase64, fromBase64, buildFile, parseFile, joinTiles } from '../js/format.js';
 
 test('paleta má 61 barev × 4 odstíny a odpovídá hře', () => {
@@ -41,7 +41,7 @@ test('převod vrací jen povolené odstíny a průhlednost', () => {
     rgba[i * 4 + 3] = i % 17 === 0 ? 0 : 255;
   }
   for (const mode of Object.keys(PALETTE_MODES)) {
-    for (const dither of ['none', 'floyd', 'atkinson', 'bayer']) {
+    for (const dither of DITHERS) {
       const out = quantize(rgba, w, h, { mode, dither, strength: 0.8 });
       for (let i = 0; i < out.length; i++) {
         if (i % 17 === 0) { assert.equal(out[i], 0); continue; }
@@ -157,4 +157,38 @@ test('obrys a stín kolem písmen', async () => {
   assert.equal(bytes[2 * w + 2], 34);
   assert.equal(bytes[3 * w + 3], 118);
   assert.equal(bytes[1 * w + 1], 8);
+});
+
+test('rozptyl: váhy sedí a mřížky jsou permutace prahů', () => {
+  for (const [name, k] of Object.entries(KERNELS)) {
+    const sum = k.taps.reduce((a, t) => a + t[2], 0);
+    assert.equal(sum, name === 'atkinson' ? 6 : k.div, name);
+    for (const [dx, dy] of k.taps) assert.ok(dy > 0 || (dy === 0 && dx > 0), `${name}: chyba jen dopředu`);
+  }
+  for (const [name, o] of Object.entries(ORDERED)) {
+    const ranks = o.t.map((v) => Math.round((v + 0.5) * o.n * o.n - 0.5)).sort((a, b) => a - b);
+    assert.deepEqual(ranks, Array.from({ length: o.n * o.n }, (_, i) => i), name);
+  }
+  // 4×4 je klasická Bayerova matice, kterou znají starší projekty
+  assert.deepEqual(ORDERED.bayer.t.map((v) => Math.round((v + 0.5) * 16 - 0.5)), [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]);
+});
+
+test('vyřazené barvy obrázek nepoužije, a když by nezbyla žádná, vyřazení se nepoužije', () => {
+  const w = 48, h = 16;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    rgba[i * 4] = (i * 53) & 255; rgba[i * 4 + 1] = (i * 29) & 255; rgba[i * 4 + 2] = (i * 7) & 255; rgba[i * 4 + 3] = 255;
+  }
+  const plain = quantize(rgba, w, h, { mode: 'all', dither: 'none' });
+  const used = [...new Set(plain)].slice(0, 5);
+  for (const dither of ['none', 'floyd', 'bayer8']) {
+    const out = quantize(rgba, w, h, { mode: 'all', dither, exclude: used });
+    for (const b of out) assert.ok(!used.includes(b), `${dither}: ${b}`);
+  }
+  const everything = COLORS.map((c) => c.byte);
+  assert.deepEqual(quantize(rgba, w, h, { mode: 'all', dither: 'none', exclude: everything }), plain);
+  // barva palety se převede sama na sebe, jen když není vyřazená
+  const grass = 1 * 4 + 2;
+  assert.equal(nearestByte('all', ...colorOfByte(grass).rgb), grass);
+  assert.notEqual(nearestByte('all', ...colorOfByte(grass).rgb, [grass]), grass);
 });

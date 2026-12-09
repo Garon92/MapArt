@@ -23,13 +23,27 @@ export function oklab(r, g, b) {
 }
 
 // ---------- nejbližší barva: přesná shoda + líná tabulka 128×128×128 ----------
+// Jedna tabulka na paletu (režim + vyřazené barvy). Drží se jen pár posledních, každá má 2 MB.
 const tables = new Map();
+const TABLE_LIMIT = 6;
 
-function tableFor(mode) {
-  let t = tables.get(mode);
-  if (t) return t;
+/**
+ * Paleta pro převod: barvy povolené režimem bez vyřazených. Kdyby nezbyla žádná, vyřazení se nepoužije.
+ * @param {string} mode
+ * @param {number[]} [exclude] bajty barev, které obrázek nemá použít
+ */
+export function paletteTable(mode, exclude = []) {
+  const key = exclude.length ? `${mode}|${[...exclude].sort((a, b) => a - b).join(',')}` : mode;
+  let t = tables.get(key);
+  if (t) {
+    tables.delete(key);
+    tables.set(key, t);
+    return t;
+  }
   const shades = (PALETTE_MODES[mode] ?? PALETTE_MODES.all).shades;
-  const list = COLORS.filter((c) => shades.includes(c.shade));
+  const banned = new Set(exclude);
+  let list = COLORS.filter((c) => shades.includes(c.shade) && !banned.has(c.byte));
+  if (!list.length) list = COLORS.filter((c) => shades.includes(c.shade));
   const lab = new Float64Array(list.length * 3);
   list.forEach((c, i) => lab.set(oklab(...c.rgb), i * 3));
   const exact = new Map();
@@ -39,7 +53,8 @@ function tableFor(mode) {
   }
   const lut = new Uint8Array(1 << 21).fill(255); // 255 = ještě nespočítáno (takový bajt mapa nemá)
   t = { list, lab, exact, lut };
-  tables.set(mode, t);
+  tables.set(key, t);
+  if (tables.size > TABLE_LIMIT) tables.delete(tables.keys().next().value);
   return t;
 }
 
@@ -54,9 +69,7 @@ function nearestSlow(t, r, g, b) {
   return t.list[best].byte;
 }
 
-/** Nejbližší barva mapy (bajt) pro RGB 0–255. Deterministické: nezávisí na pořadí volání. */
-export function nearestByte(mode, r, g, b) {
-  const t = tableFor(mode);
+function nearestIn(t, r, g, b) {
   const e = t.exact.get((r << 16) | (g << 8) | b);
   if (e !== undefined) return e;
   const k = ((r >> 1) << 14) | ((g >> 1) << 7) | (b >> 1);
@@ -67,6 +80,11 @@ export function nearestByte(mode, r, g, b) {
     t.lut[k] = v;
   }
   return v;
+}
+
+/** Nejbližší barva mapy (bajt) pro RGB 0–255. Deterministické: nezávisí na pořadí volání. */
+export function nearestByte(mode, r, g, b, exclude = []) {
+  return nearestIn(paletteTable(mode, exclude), r, g, b);
 }
 
 // ---------- úpravy obrázku (na místě, RGBA) ----------
@@ -94,59 +112,98 @@ function clamp(v) {
 }
 
 // ---------- převod na bajty mapy ----------
-const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16 - 0.5);
+/** Rozptyl chyby: komu se pošle kolik chyby (dx, dy, váha / div). */
+export const KERNELS = {
+  floyd: { div: 16, serpentine: true, taps: [[1, 0, 7], [-1, 1, 3], [0, 1, 5], [1, 1, 1]] },
+  jjn: {
+    div: 48, serpentine: true,
+    taps: [[1, 0, 7], [2, 0, 5], [-2, 1, 3], [-1, 1, 5], [0, 1, 7], [1, 1, 5], [2, 1, 3], [-2, 2, 1], [-1, 2, 3], [0, 2, 5], [1, 2, 3], [2, 2, 1]],
+  },
+  stucki: {
+    div: 42, serpentine: true,
+    taps: [[1, 0, 8], [2, 0, 4], [-2, 1, 2], [-1, 1, 4], [0, 1, 8], [1, 1, 4], [2, 1, 2], [-2, 2, 1], [-1, 2, 2], [0, 2, 4], [1, 2, 2], [2, 2, 1]],
+  },
+  burkes: { div: 32, serpentine: true, taps: [[1, 0, 8], [2, 0, 4], [-2, 1, 2], [-1, 1, 4], [0, 1, 8], [1, 1, 4], [2, 1, 2]] },
+  sierra: { div: 4, serpentine: true, taps: [[1, 0, 2], [-1, 1, 1], [0, 1, 1]] },
+  // Atkinson rozdá jen 6/8 chyby: světla a stíny zůstanou čistší, kontrastnější
+  atkinson: { div: 8, serpentine: false, taps: [[1, 0, 1], [2, 0, 1], [-1, 1, 1], [0, 1, 1], [1, 1, 1], [0, 2, 1]] },
+};
+
+/** Bayerova matice n×n jako prahy -0,5 až 0,5. */
+function bayer(n) {
+  let m = [[0]];
+  while (m.length < n) {
+    const k = m.length;
+    const next = Array.from({ length: k * 2 }, () => new Array(k * 2));
+    for (let y = 0; y < k; y++) {
+      for (let x = 0; x < k; x++) {
+        const v = m[y][x] * 4;
+        next[y][x] = v;
+        next[y][x + k] = v + 2;
+        next[y + k][x] = v + 3;
+        next[y + k][x + k] = v + 1;
+      }
+    }
+    m = next;
+  }
+  return { n, mask: n - 1, t: m.flat().map((v) => (v + 0.5) / (n * n) - 0.5) };
+}
+
+/** Pravidelná mřížka (Bayer). Klíč „bayer“ je 4×4, jak ho znají starší projekty. */
+export const ORDERED = { bayer2: bayer(2), bayer: bayer(4), bayer8: bayer(8) };
+
+export const DITHERS = ['floyd', 'jjn', 'stucki', 'burkes', 'sierra', 'atkinson', 'bayer2', 'bayer', 'bayer8', 'none'];
 
 /**
  * RGBA (šířka × výška) -> bajty mapy.
  * @param {Uint8ClampedArray|Uint8Array} rgba
- * @param {{mode?: string, dither?: 'none'|'floyd'|'atkinson'|'bayer', strength?: number}} opts
+ * @param {{mode?: string, dither?: string, strength?: number, exclude?: number[]}} opts
  * Body s průhledností pod 50 % dostanou bajt 0 (průhledná mapa).
  */
-export function quantize(rgba, width, height, { mode = 'all', dither = 'floyd', strength = 1 } = {}) {
+export function quantize(rgba, width, height, { mode = 'all', dither = 'floyd', strength = 1, exclude = [] } = {}) {
   const n = width * height;
   const out = new Uint8Array(n);
   const s = Math.max(0, Math.min(1, strength));
-  if (dither === 'floyd' || dither === 'atkinson') {
+  const pal = paletteTable(mode, exclude);
+  const kernel = KERNELS[dither];
+  if (kernel) {
+    const taps = kernel.taps.map(([dx, dy, w]) => [dx, dy, w / kernel.div]);
     const buf = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
       buf[i * 3] = rgba[i * 4]; buf[i * 3 + 1] = rgba[i * 4 + 1]; buf[i * 3 + 2] = rgba[i * 4 + 2];
     }
-    const solid = (x, y) => x >= 0 && x < width && y < height && rgba[(y * width + x) * 4 + 3] >= 128;
     for (let y = 0; y < height; y++) {
-      const ltr = dither === 'atkinson' || y % 2 === 0; // Floyd–Steinberg střídá směr řádků (méně „šnůr“)
+      const ltr = !kernel.serpentine || y % 2 === 0; // střídání směru řádků brání „šnůrám“ teček
       for (let j = 0; j < width; j++) {
         const x = ltr ? j : width - 1 - j;
         const i = y * width + x;
         if (rgba[i * 4 + 3] < 128) { out[i] = 0; continue; }
         const r = clamp(buf[i * 3]), g = clamp(buf[i * 3 + 1]), b = clamp(buf[i * 3 + 2]);
-        const byte = nearestByte(mode, r, g, b);
+        const byte = nearestIn(pal, r, g, b);
         out[i] = byte;
         const pc = RGBA32[byte];
         const er = (r - (pc & 255)) * s;
         const eg = (g - ((pc >>> 8) & 255)) * s;
         const eb = (b - ((pc >>> 16) & 255)) * s;
-        const push = (dx, dy, w) => {
+        for (const [dx, dy, w] of taps) {
           const xx = x + (ltr ? dx : -dx), yy = y + dy;
-          if (!solid(xx, yy)) return;
-          const k = (yy * width + xx) * 3;
-          buf[k] += er * w; buf[k + 1] += eg * w; buf[k + 2] += eb * w;
-        };
-        if (dither === 'floyd') {
-          push(1, 0, 7 / 16); push(-1, 1, 3 / 16); push(0, 1, 5 / 16); push(1, 1, 1 / 16);
-        } else {
-          for (const [dx, dy] of [[1, 0], [2, 0], [-1, 1], [0, 1], [1, 1], [0, 2]]) push(dx, dy, 1 / 8);
+          if (xx < 0 || xx >= width || yy >= height) continue;
+          const k = yy * width + xx;
+          if (rgba[k * 4 + 3] < 128) continue; // do průhledných bodů chyba nejde
+          buf[k * 3] += er * w; buf[k * 3 + 1] += eg * w; buf[k * 3 + 2] += eb * w;
         }
       }
     }
     return out;
   }
-  const spread = dither === 'bayer' ? 48 * s : 0;
+  const ord = ORDERED[dither];
+  const spread = ord ? 48 * s : 0;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
       if (rgba[i * 4 + 3] < 128) { out[i] = 0; continue; }
-      const t = spread ? BAYER4[(y & 3) * 4 + (x & 3)] * spread : 0;
-      out[i] = nearestByte(mode, clamp(rgba[i * 4] + t), clamp(rgba[i * 4 + 1] + t), clamp(rgba[i * 4 + 2] + t));
+      const t = spread ? ord.t[(y & ord.mask) * ord.n + (x & ord.mask)] * spread : 0;
+      out[i] = nearestIn(pal, clamp(rgba[i * 4] + t), clamp(rgba[i * 4 + 1] + t), clamp(rgba[i * 4 + 2] + t));
     }
   }
   return out;

@@ -78,7 +78,8 @@
     </a>
     <div class="top-actions">
       <button class="btn ghost" id="new-btn" type="button" hidden>Nový</button>
-      <button class="btn ghost" id="open-btn" type="button">Otevřít soubor</button>
+      <button class="btn ghost" id="open-btn" type="button" title="Otevřít uložený soubor .mapart.json">Otevřít<span class="long">&nbsp;soubor</span></button>
+      <button class="btn primary" id="download-top" type="button" title="Stáhnout soubor .mapart.json (Ctrl+S)" hidden>Stáhnout</button>
       <button class="icon-btn" id="theme-toggle" type="button" aria-label="Přepnout světlý a tmavý vzhled"></button>
     </div>
   </header>
@@ -101,18 +102,18 @@
       <div class="viewer" id="viewer" hidden>
         <div class="view-bar">
           <div class="seg" role="group" aria-label="Co ukázat">
-            <button type="button" data-view="result" aria-pressed="true">Mapa</button>
-            <button type="button" data-view="frames" aria-pressed="false">Na zdi</button>
-            <button type="button" data-view="original" aria-pressed="false">Předloha</button>
+            <button type="button" data-view="result" aria-pressed="true" title="Mapa (klávesa 1)">Mapa</button>
+            <button type="button" data-view="frames" aria-pressed="false" title="Na zdi (klávesa 2)">Na zdi</button>
+            <button type="button" data-view="original" aria-pressed="false" title="Předloha (klávesa 3)">Předloha</button>
           </div>
           <div class="history">
             <button class="icon-btn" type="button" id="undo" aria-label="Zpět" title="Zpět (Ctrl+Z)" disabled>↶</button>
             <button class="icon-btn" type="button" id="redo" aria-label="Znovu" title="Znovu (Ctrl+Shift+Z)" disabled>↷</button>
           </div>
           <div class="zoom">
-            <button class="icon-btn" type="button" id="zoom-out" aria-label="Zmenšit náhled">−</button>
-            <button class="zoom-label" type="button" id="zoom-label" title="Přizpůsobit oknu">auto</button>
-            <button class="icon-btn" type="button" id="zoom-in" aria-label="Zvětšit náhled">+</button>
+            <button class="icon-btn" type="button" id="zoom-out" aria-label="Zmenšit náhled" title="Zmenšit (klávesa −)">−</button>
+            <button class="zoom-label" type="button" id="zoom-label" title="Přizpůsobit oknu (klávesa 0)">auto</button>
+            <button class="icon-btn" type="button" id="zoom-in" aria-label="Zvětšit náhled" title="Zvětšit (klávesa +)">+</button>
           </div>
         </div>
         <div class="canvas-wrap" id="canvas-wrap">
@@ -137,10 +138,21 @@
           </label>
         </div>
         <p class="hint" id="size-hint"></p>
+        <div class="suggest" id="size-suggest" hidden>
+          <p id="size-suggest-text"></p>
+          <button class="btn small" type="button" id="size-apply"></button>
+        </div>
+        <p class="hint warn" id="size-warn" hidden></p>
         <div class="field">Pozadí
           <div class="row buttons">
             <button class="btn small" type="button" id="bg-none" aria-pressed="true">Průhledné</button>
             <button class="swatch-btn" type="button" id="bg-color" aria-pressed="false"><span class="swatch none" id="bg-swatch"></span>Barva</button>
+          </div>
+        </div>
+        <div class="field">Ohraničení
+          <div class="row buttons">
+            <span class="stepper mini" title="Šířka ohraničení v bodech"><button type="button" data-bw="-1" aria-label="Užší ohraničení">−</button><output id="border-out">0</output><button type="button" data-bw="1" aria-label="Širší ohraničení">+</button></span>
+            <button class="swatch-btn" type="button" id="border-color"><span class="swatch" id="border-swatch"></span>Barva</button>
           </div>
         </div>
       </details>
@@ -183,9 +195,19 @@
         </label>
         <label class="field">Rozptyl barev
           <select id="dither">
-            <option value="floyd">Jemný (Floyd–Steinberg)</option>
-            <option value="atkinson">Kontrastní (Atkinson)</option>
-            <option value="bayer">Mřížka (Bayer)</option>
+            <optgroup label="Tečky podle chyby">
+              <option value="floyd">Jemný (Floyd–Steinberg)</option>
+              <option value="jjn">Hladký, na fotky (Jarvis–Judice–Ninke)</option>
+              <option value="stucki">Ostrý (Stucki)</option>
+              <option value="burkes">Vyvážený (Burkes)</option>
+              <option value="sierra">Lehký (Sierra Lite)</option>
+              <option value="atkinson">Kontrastní (Atkinson)</option>
+            </optgroup>
+            <optgroup label="Pravidelná mřížka">
+              <option value="bayer2">Mřížka 2 × 2</option>
+              <option value="bayer">Mřížka 4 × 4</option>
+              <option value="bayer8">Mřížka 8 × 8</option>
+            </optgroup>
             <option value="none">Žádný, ploché barvy</option>
           </select>
         </label>
@@ -225,6 +247,12 @@
 
       <details id="colors-section">
         <summary>Použité barvy <span class="count" id="colors-count"></span></summary>
+        <div class="seg list-seg" role="group" aria-label="Co vypsat">
+          <button type="button" data-list="colors" aria-pressed="true">Barvy</button>
+          <button type="button" data-list="blocks" aria-pressed="false">Bloky na stavbu</button>
+        </div>
+        <p class="hint" id="colors-hint"></p>
+        <button class="btn small" type="button" id="exclude-reset" hidden></button>
         <ol class="color-list" id="color-list"></ol>
       </details>
     </aside>

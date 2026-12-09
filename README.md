@@ -7,14 +7,15 @@ Plánovač obrázků na mapy do Minecraftu. Vložíš obrázek a uvidíš přesn
 ## Co to umí
 
 - **Obrázek:** vybereš ho, přetáhneš na stránku nebo vložíš ze schránky. Velké fotky se samy zmenší. Jde začít i bez obrázku, jen s pozadím a nápisem.
-- **Velikost:** 1 až 8 map na šířku i na výšku, tedy až 64 map a 1024 × 1024 bodů. Jedna mapa je 128 × 128 bodů a na zdi zabere jeden rámeček.
+- **Velikost:** 1 až 8 map na šířku i na výšku, tedy až 64 map a 1024 × 1024 bodů. Jedna mapa je 128 × 128 bodů a na zdi zabere jeden rámeček. Když obrázek tvarem nesedí, nástroj poradí počet map, se kterým se ořízne nejmíň. Upozorní i na malý obrázek, který by se na mapách rozmazal. Kolem obrázku jde přidat ohraničení v barvě mapy.
 - **Výřez:** vyplnit celé mapy, ukázat celý obrázek, nebo roztáhnout. Obrázek se v náhledu posouvá tažením a přibližuje Ctrl + kolečkem nebo sevřením prstů. Dá se otočit i zrcadlit. Ostré pixely jsou pro pixel art. Pozadí je průhledné, nebo v barvě mapy.
-- **Barvy:** jas, kontrast a sytost. Paleta umí všech 244 barev map, nebo jen odstíny, které jdou postavit z bloků, buď do schodů, nebo naplocho. Rozptyl barev je Floyd–Steinberg, Atkinson nebo Bayer, případně žádný. Nejbližší barva se hledá v prostoru Oklab, takže odpovídá tomu, jak barvy vidí oko.
+- **Barvy:** jas, kontrast a sytost. Paleta umí všech 244 barev map, nebo jen odstíny, které jdou postavit z bloků, buď do schodů, nebo naplocho. Rozptyl barev: Floyd–Steinberg, Jarvis–Judice–Ninke, Stucki, Burkes, Sierra Lite, Atkinson, mřížka Bayer 2 × 2, 4 × 4 a 8 × 8, nebo žádný. Nejbližší barva se hledá v prostoru Oklab, takže odpovídá tomu, jak barvy vidí oko.
 - **Nápisy:** vlastní pixelové písmo s českou diakritikou je ostré i v nejmenší velikosti. Dále jde použít tučné Figtree a patkové Fraunces. Nastavuje se barva písmen a obrys nebo stín. Nápis se táhne v náhledu, šipkami se posune o jeden bod. Rozptyl barev se ho nikdy netýká.
 - **Náhled:** ukazuje přesně body map, takže co je v náhledu, to je v souboru. Přepíná se na pohled na zeď z rámečků a na předlohu pro srovnání. Při najetí myší ukáže barvu bodu a blok, ze kterého se dá postavit.
 - **Předmět ve hře:** název mapy, jeho barva a popisek pod názvem. Náhled ukazuje, jak bude vypadat ve hře.
 - **Stažení:** soubor `.mapart.json`, popsaný níže, a obrázek PNG. Soubor jde zase otevřít a pokračovat v úpravách.
-- **Pohodlí:** zpět a znovu (Ctrl+Z), tmavý režim a seznam použitých barev s bloky. Rozdělaná práce se drží v prohlížeči.
+- **Použité barvy:** seznam ukáže, kolik bodů má která barva. Najetím se barva v náhledu zvýrazní, kliknutím se z obrázku vyřadí a nahradí nejbližší jinou. Přepínač Bloky na stavbu spočítá bloky ve stacích a shulkerech pro stavbu v survivalu.
+- **Pohodlí:** zpět a znovu (Ctrl+Z), Ctrl+S stáhne soubor, klávesy 1, 2, 3 přepínají náhled a +, − a 0 přiblížení. Otevření jiného souboru jde vrátit. Tmavý režim. Rozdělaná práce se drží v prohlížeči.
 
 ## Soubor .mapart.json
 
