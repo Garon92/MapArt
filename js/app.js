@@ -615,8 +615,20 @@ function alignWall() {
   wrap.style.setProperty('--wall-y', `${box.offsetTop % b}px`);
 }
 
+let split = 0.5; // porovnání: kde je dělicí čára (0 = vlevo, 1 = vpravo)
+
 function viewPixels() {
   if (view === 'original') return result.orig;
+  if (view === 'compare') {
+    const { W, H } = result;
+    const out = result.rgba.slice();
+    const cut = Math.round(split * W) * 4;
+    for (let y = 0; y < H; y++) {
+      const row = y * W * 4;
+      out.set(result.orig.subarray(row, row + cut), row);
+    }
+    return out;
+  }
   const px = highlight < 0 ? result.rgba : highlighted();
   return view === 'frames' && !invisibleFrames ? withFrames(px, result.W, result.H) : px;
 }
@@ -672,7 +684,7 @@ function drawOverlay(cw, ch) {
   const parts = [];
   const k = 1 / viewScale;
   const many = state.columns * state.rows > 1;
-  if (view !== 'frames' && many) {
+  if (view !== 'frames' && view !== 'compare' && many) {
     for (let c = 1; c < state.columns; c++) {
       parts.push(`<line class="grid-b" x1="${c * MAP}" y1="0" x2="${c * MAP}" y2="${result.H}"/><line class="grid-w" x1="${c * MAP}" y1="0" x2="${c * MAP}" y2="${result.H}"/>`);
     }
@@ -689,8 +701,20 @@ function drawOverlay(cw, ch) {
       }
     }
   }
+  if (view === 'compare') {
+    const x = Math.round(split * result.W);
+    parts.push(`<line class="split-b" x1="${x}" y1="0" x2="${x}" y2="${result.H}"/><line class="split-w" x1="${x}" y1="0" x2="${x}" y2="${result.H}"/>`);
+    parts.push(`<g transform="translate(${x} ${result.H / 2}) scale(${k})"><circle class="split-knob" r="13"/><path class="split-arrows" d="M-4 -4.5-8.5 0-4 4.5M4 -4.5 8.5 0 4 4.5"/></g>`);
+    const tag = (text, left) => {
+      const w = text.length * 7 + 14;
+      const tx = left ? 6 * k : result.W - (w + 6) * k;
+      return `<g transform="translate(${tx} ${6 * k}) scale(${k})"><rect class="tag" width="${w}" height="19" rx="5"/><text class="tag-text" x="${w / 2}" y="13.5">${text}</text></g>`;
+    };
+    if (x * viewScale > 90) parts.push(tag('Předloha', true));
+    if ((result.W - x) * viewScale > 70) parts.push(tag('Mapa', false));
+  }
   const box = selected >= 0 ? result.boxes[selected] : null;
-  if (box && view !== 'frames') {
+  if (box && view !== 'frames' && view !== 'compare') {
     const p = 2 * k;
     parts.push(`<rect class="sel" x="${box.x0 - p}" y="${box.y0 - p}" width="${box.x1 - box.x0 + 2 * p}" height="${box.y1 - box.y0 + 2 * p}"/>`);
   }
@@ -830,6 +854,11 @@ viewCanvas.addEventListener('pointerdown', (e) => {
     viewCanvas.classList.add('dragging');
     return;
   }
+  if (view === 'compare') {
+    drag = { kind: 'split' };
+    moveSplit(e);
+    return;
+  }
   if (PAINT_TOOLS.includes(tool)) {
     if (pointers.size > 1) { endStroke(); return; }
     const q = pixelAt(e);
@@ -891,6 +920,7 @@ viewCanvas.addEventListener('pointermove', (e) => {
     pinch = { dist, mid };
     return;
   }
+  if (drag?.kind === 'split') { moveSplit(e); return; }
   if (!drag) {
     hoverInfo(e);
     const q = result ? pixelAt(e) : null;
@@ -921,10 +951,17 @@ function endPointer(e) {
   }
   endStroke();
   if (drag) {
+    const moved = drag.kind !== 'split';
     drag = null;
     viewCanvas.classList.remove('dragging');
-    changed();
+    if (moved) changed();
   }
+}
+
+function moveSplit(e) {
+  const r = viewCanvas.getBoundingClientRect();
+  split = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  drawView();
 }
 viewCanvas.addEventListener('pointerup', endPointer);
 viewCanvas.addEventListener('pointercancel', endPointer);
@@ -949,7 +986,7 @@ viewCanvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 viewCanvas.addEventListener('dblclick', (e) => {
-  if (tool !== 'move' || !source || !result || hitText(toPx(e)) >= 0) return;
+  if (tool !== 'move' || !source || !result || view === 'compare' || hitText(toPx(e)) >= 0) return;
   Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0 });
   syncZoomControl();
   requestRender();
@@ -962,7 +999,7 @@ let lastPaintTool = 'pencil';
 function setTool(t) {
   tool = t;
   if (t === 'pencil' || t === 'fill') lastPaintTool = t;
-  if (t !== 'move' && view === 'original') setView('result');
+  if (t !== 'move' && (view === 'original' || view === 'compare')) setView('result');
   if (t !== 'move' && selected >= 0) select(-1);
   updatePaintUi();
   if (result) layoutView();
@@ -986,7 +1023,7 @@ function updatePaintUi() {
 function updateBrush() {
   const r = $('#brush');
   if (!r) return;
-  const show = Boolean(hoverPx) && tool !== 'move' && !pan;
+  const show = Boolean(hoverPx) && tool !== 'move' && !pan && view !== 'compare';
   r.style.display = show ? '' : 'none';
   if (!show) return;
   const size = tool === 'pencil' || tool === 'eraser' ? brush : 1;
@@ -1022,6 +1059,11 @@ viewCanvas.addEventListener('keydown', (e) => {
   const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (!d || !result) return;
   e.preventDefault();
+  if (view === 'compare') {
+    split = Math.min(1, Math.max(0, split + d[0] * (e.shiftKey ? 0.1 : 0.02)));
+    drawView();
+    return;
+  }
   const step = e.shiftKey ? 8 : 1;
   if (selected >= 0) {
     const t = state.texts[selected];
@@ -1038,6 +1080,8 @@ viewCanvas.addEventListener('keydown', (e) => {
 // ---------- přepínání náhledu ----------
 function setView(v) {
   view = v;
+  viewCanvas.dataset.view = v;
+  if (v === 'compare' && tool !== 'move') setTool('move');
   $$('[data-view]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.view === v)));
   drawView();
 }
@@ -1278,7 +1322,7 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || $('#viewer').hidden || document.querySelector('dialog[open]')) return;
   if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
-  const views = { 1: 'result', 2: 'frames', 3: 'original' };
+  const views = { 1: 'result', 2: 'frames', 3: 'original', 4: 'compare' };
   const tools = { v: 'move', b: 'pencil', e: 'eraser', g: 'fill', i: 'picker' };
   const key = e.key.toLowerCase();
   if (e.code === 'Space' && (e.target === viewCanvas || e.target === document.body)) {

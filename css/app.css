@@ -173,6 +173,11 @@ button { cursor: pointer; }
 #overlay .grid-b { stroke: rgb(0 0 0 / .45); stroke-width: 3px; vector-effect: non-scaling-stroke; }
 #overlay .grid-w { stroke: rgb(255 255 255 / .9); stroke-width: 1px; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
 #overlay .tag { fill: rgb(0 0 0 / .6); }
+#overlay .split-b { stroke: rgb(0 0 0 / .45); stroke-width: 4px; vector-effect: non-scaling-stroke; }
+#overlay .split-w { stroke: #fff; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+#overlay .split-knob { fill: #fff; stroke: rgb(0 0 0 / .4); stroke-width: 1.5; }
+#overlay .split-arrows { fill: none; stroke: #2a2f25; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#view[data-view='compare'] { cursor: ew-resize; }
 #overlay .tag-text { fill: #fff; font: 700 11px 'Figtree', system-ui, sans-serif; text-anchor: middle; }
 #overlay .sel { fill: none; stroke: var(--accent-text); stroke-width: 2px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 body.file-over .canvas-wrap, body.file-over .drop { outline: 3px dashed var(--accent); outline-offset: -3px; }
