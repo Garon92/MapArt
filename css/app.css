@@ -310,6 +310,19 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
   .canvas-wrap { height: min(62vh, calc(100vw + 8px)); min-height: 260px; }
   .drop { min-height: 60vh; padding: 20px 14px; }
 }
+/* Nízká obrazovka na šířku (mobil otočený bokem): lišty náhledu vedle sebe, nástroje jen ikony
+   a náhled tak vysoký, aby byl celý vidět i s lištami */
+@media (max-height: 500px) and (orientation: landscape) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .stage { position: static; }
+  .viewer { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; }
+  .viewer > .canvas-wrap, .viewer > .view-foot { flex: 1 0 100%; }
+  .view-bar { margin-bottom: 8px; }
+  .tools { margin: 0 0 8px; min-height: 0; }
+  .tool-seg button span { display: none; }
+  .tool-seg button { padding: 6px 9px; }
+  .canvas-wrap { height: calc(100vh - var(--header) - 120px); min-height: 180px; }
+}
 @media (max-width: 400px) {
   .brand span { display: none; }
 }
