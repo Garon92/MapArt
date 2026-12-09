@@ -145,6 +145,21 @@ test('pixelové písmo: česká písmena mají vlastní tvar a text sedí do mas
   }
 });
 
+test('pixelové písmo: emoji z mobilu, uvozovky z telefonu a symboly', async () => {
+  const { glyph, missingChars, cleanText, pixelTextMask } = await import('../js/pixelfont.js');
+  assert.deepEqual(glyph('❤'), glyph('♥'));
+  assert.deepEqual(glyph('⭐'), glyph('★'));
+  assert.deepEqual(glyph('🙂'), glyph('☺'));
+  assert.deepEqual(glyph('’'), glyph("'"));
+  assert.deepEqual(glyph('ł'), glyph('l'));
+  // barevná varianta a barva kůže se zahodí, vlajka se rozepíše na písmena
+  assert.equal(cleanText('❤️👍🏻🇨🇿…'), '❤👍CZ...');
+  assert.equal(pixelTextMask('❤️', 1).w, pixelTextMask('♥', 1).w);
+  assert.deepEqual(missingChars('Pro mámu ❤️ ⭐ 👍🏻\n😎 👍'), ['👍']);
+  assert.deepEqual(missingChars('[VIP] $5 \\ | ^ {x} ♫ ✓ → ← ↑ ↓ · „Ahoj“'), []);
+  for (const ch of '[]{}\\|^$☺♫✓→←↑↓') assert.notDeepEqual(glyph(ch), glyph('?'), ch);
+});
+
 test('obrys a stín kolem písmen', async () => {
   const { paintText, dilate, shiftMask } = await import('../js/convert.js');
   const w = 6, h = 6;

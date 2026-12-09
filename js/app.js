@@ -2,7 +2,7 @@
 import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, colorOfByte } from './palette.js';
 import { MAP, DITHERS, quantize, adjust, sharpen, cutBackground, nearestByte, bytesToRgba, paintText, colorCounts, topColorShare } from './convert.js';
 import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
-import { pixelTextMask } from './pixelfont.js';
+import { pixelTextMask, missingChars } from './pixelfont.js';
 import { LAYER, encodeLayer, decodeLayer, line, region } from './paint.js';
 import { frontView, looksSlim, findSkin } from './skin.js';
 import * as store from './store.js';
@@ -1718,7 +1718,13 @@ function textCard(t, i) {
   el.dataset.i = String(i);
   const f = FONTS[t.font];
   el.innerHTML = `
-    <label class="field">Text <textarea rows="2" maxlength="200" data-k="text" spellcheck="false"></textarea></label>
+    <div class="field">
+      <div class="field-head"><label for="tx-${i}">Text</label>
+        <span class="sym-seg" role="group" aria-label="Vložit znak">${SYMBOLS.map(([ch, name]) => `<button type="button" data-sym="${ch}" aria-label="Vložit ${name}" title="Vložit ${name}">${ch}</button>`).join('')}</span>
+      </div>
+      <textarea id="tx-${i}" rows="2" maxlength="200" data-k="text" spellcheck="false" aria-describedby="txw-${i}"></textarea>
+      <p class="hint warn text-warn" id="txw-${i}" hidden></p>
+    </div>
     <div class="row two">
       <label class="field">Písmo
         <select data-k="font">${Object.entries(FONTS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select>
@@ -1756,6 +1762,7 @@ function textCard(t, i) {
   $('[data-pick="effectColor"] .swatch', el).style.background = rgbCss(inMode(t.effectColor));
   syncEffect(el, t);
   syncAlign(el, t);
+  syncMissing(el, t);
   $('.stepper.mini output', el).textContent = String(t.effectSize);
   return el;
 }
@@ -1769,6 +1776,21 @@ function syncEffect(card, t) {
 }
 
 /** Zarovnání má smysl jen u nápisu na víc řádků. */
+// Znaky, které jdou vložit tlačítkem (z klávesnice počítače se píšou špatně). Pixelové písmo je má
+// a umí i emoji z mobilu: ❤️ nakreslí jako ♥, ⭐ jako ★, 🙂 jako ☺.
+const SYMBOLS = [['♥', 'srdce'], ['★', 'hvězdu'], ['☺', 'smajlík'], ['♫', 'noty'], ['✓', 'fajfku'], ['→', 'šipku']];
+
+function syncMissing(card, t) {
+  const miss = t.font === 'pixel' ? missingChars(t.text) : [];
+  const p = $('.text-warn', card);
+  p.hidden = !miss.length;
+  if (miss.length) {
+    p.textContent = miss.length === 1
+      ? `Pixelové písmo nemá znak ${miss[0]}, na mapě z něj bude otazník.`
+      : `Pixelové písmo nemá znaky ${miss.slice(0, 8).join(' ')}${miss.length > 8 ? ' …' : ''}, na mapě z nich budou otazníky.`;
+  }
+}
+
 function syncAlign(card, t) {
   $('.align-row', card).hidden = !t.text.includes('\n');
   $$('[data-align]', card).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.align === t.align)));
@@ -1793,6 +1815,7 @@ $('#texts').addEventListener('input', (e) => {
   if (k === 'text') {
     t.text = e.target.value;
     syncAlign(e.target.closest('.text-card'), t);
+    syncMissing(e.target.closest('.text-card'), t);
   }
   if (k === 'size') {
     t.size = Number(e.target.value);
@@ -1819,6 +1842,7 @@ $('#texts').addEventListener('change', (e) => {
     range.max = FONTS[t.font].max;
     range.value = t.size;
     showSize(range, t);
+    syncMissing(e.target.closest('.text-card'), t);
   }
   if (k === 'effect') {
     t.effect = e.target.value;
@@ -1836,7 +1860,16 @@ $('#texts').addEventListener('click', (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act;
   const es = e.target.closest('[data-es]')?.dataset.es;
   const align = e.target.closest('[data-align]')?.dataset.align;
-  if (align) {
+  const sym = e.target.closest('[data-sym]')?.dataset.sym;
+  if (sym) {
+    // vloží znak tam, kde byl kurzor (nebo místo označeného textu), a vrátí kurzor za něj
+    const area = $('textarea', e.target.closest('.text-card'));
+    const { selectionStart: a, selectionEnd: b } = area;
+    if (area.value.length - (b - a) + sym.length > area.maxLength) return;
+    area.setRangeText(sym, a, b, 'end');
+    area.focus();
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  } else if (align) {
     t.align = align;
     syncAlign(e.target.closest('.text-card'), t);
     requestRender();

@@ -94,9 +94,64 @@ const GLYPHS = {
   '>': '#...|.#..|..#.|...#|..#.|.#..|#...',
   '~': '.....|.....|.#..#|#.##.',
   '°': '.#.|#.#|.#.',
+  '[': '##|#.|#.|#.|#.|#.|##',
+  ']': '##|.#|.#|.#|.#|.#|##',
+  '{': '.##|.#.|.#.|#..|.#.|.#.|.##',
+  '}': '##.|.#.|.#.|..#|.#.|.#.|##.',
+  '\\': '#....|#....|.#...|..#..|...#.|....#|....#',
+  '|': '#|#|#|#|#|#|#',
+  '^': '.#.|#.#',
+  '$': '..#..|.####|#.#..|.###.|..#.#|####.|..#..',
+  '·': '.|.|.|#',
   '♥': '.##.##.|#######|#######|#######|.#####.|..###..|...#...',
   '★': '...#...|..###..|#######|.#####.|..###..|.##.##.|.#...#.',
+  '☺': '.#####.|#######|##.#.##|#######|#.###.#|##...##|.#####.',
+  '♫': '..#####|..#...#|..#...#|..#...#|###.###|###.###',
+  '✓': '.......|......#|.....##|#...##.|##.##..|.###...|..#....',
+  '→': '.......|....#..|.....#.|#######|.....#.|....#..',
+  '←': '.......|..#....|.#.....|#######|.#.....|..#....',
+  '↑': '..#..|.###.|#.#.#|..#..|..#..|..#..|..#..',
+  '↓': '..#..|..#..|..#..|..#..|#.#.#|.###.|..#..',
 };
+
+// Znaky, které písmo kreslí jako jiný svůj znak: emoji z mobilu, uvozovky a pomlčky,
+// které telefon píše sám, a písmena, která se bez diakritiky rozložit nedají.
+const ALIASES = {};
+const alias = (to, from) => { for (const ch of from) ALIASES[ch] = to; };
+alias('♥', '❤♡❣💖💗💓💕💞💘💝💙💚💛🧡💜🖤🤍🤎🩷🩵🩶😍🥰');
+alias('★', '⭐🌟✨☆✩✪✫✬✭✮✯✰🌠⋆');
+alias('☺', '☻🙂😀😃😄😁😊😆😉🤗😋😎');
+alias('♫', '♪♬🎵🎶');
+alias('✓', '✔✅☑');
+alias('→', '➡➜➔⇒');
+alias('←', '⬅⇐');
+alias('↑', '⬆');
+alias('↓', '⬇');
+alias("'", '’‘´′`');
+alias(',', '‚');
+alias('"', '”″');
+alias('<', '«‹');
+alias('>', '»›');
+alias('–', '—―');
+alias('-', '−‐‑');
+alias('·', '•∙');
+alias('x', '×');
+alias(' ', '\u00a0\u2002\u2003\u2009\u202f\t');
+Object.assign(ALIASES, { ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ø: 'o', Ø: 'O' });
+
+// neviditelné doplňky emoji (barevná varianta, spojovač, barva kůže) se zahodí,
+// vlajky se rozepíšou na písmena (🇨🇿 → CZ), pár znaků se rozloží na víc písmen
+const DROP = /[\u200b-\u200d\u2060\ufe0e\ufe0f\u20e3\u{1f3fb}-\u{1f3ff}]/gu;
+const FLAG = /[\u{1f1e6}-\u{1f1ff}]/gu;
+const SPLIT = { '…': '...', ß: 'ss', æ: 'ae', Æ: 'AE', œ: 'oe', Œ: 'OE' };
+
+/** Text tak, jak ho písmo kreslí. */
+export function cleanText(text) {
+  return String(text)
+    .replace(DROP, '')
+    .replace(FLAG, (c) => String.fromCharCode(65 + c.codePointAt(0) - 0x1f1e6))
+    .replace(/[…ßæÆœŒ]/g, (c) => SPLIT[c]);
+}
 
 // Značky nad písmeny. Malá písmena: řádky -2 až 0 (mezera 1 řádek nad x-výškou), verzálky -3 až -1.
 const MARKS = {
@@ -127,12 +182,27 @@ function parse(spec) {
   return { w, px };
 }
 
-const cache = new Map();
+const cache = new Map(); // znak → glyf, null = písmo ho nemá
 
+function lookup(ch) {
+  if (!cache.has(ch)) cache.set(ch, build(ch));
+  return cache.get(ch);
+}
+
+/** Glyf znaku; znak, který písmo nemá, se ukáže jako otazník. */
 export function glyph(ch) {
-  if (cache.has(ch)) return cache.get(ch);
+  return lookup(ch) ?? lookup('?');
+}
+
+/** Znaky textu, které písmo nemá (na mapě z nich bude otazník), každý jednou. */
+export function missingChars(text) {
+  return [...new Set([...cleanText(text)].filter((ch) => ch !== '\n' && !lookup(ch)))];
+}
+
+function build(ch) {
   let g = null;
   if (GLYPHS[ch] !== undefined) g = parse(GLYPHS[ch]);
+  else if (ALIASES[ch] !== undefined) g = lookup(ALIASES[ch]);
   else if (ch === 'ď' || ch === 'ť') {
     const base = parse(GLYPHS[ch === 'ď' ? 'd' : 't']);
     const x = ch === 'ď' ? base.w + 1 : base.w - 1;
@@ -154,9 +224,8 @@ export function glyph(ch) {
     g = { w, px: [...px, ...mpx] };
   } else {
     const plain = ch.normalize('NFD').replace(/[̀-ͯ]/g, '');
-    g = plain && plain !== ch ? glyph(plain[0]) : parse(GLYPHS['?']);
+    g = plain && plain !== ch ? lookup(plain[0]) : null;
   }
-  cache.set(ch, g);
   return g;
 }
 
@@ -173,7 +242,7 @@ function kern(prev, ch) {
 }
 
 export function pixelTextMask(text, scale = 1, align = 'center') {
-  const lines = String(text).split('\n');
+  const lines = cleanText(text).split('\n');
   const widths = lines.map((line) => {
     const chars = [...line];
     return chars.reduce((sum, ch, i) => sum + glyph(ch).w + (i ? 1 - kern(chars[i - 1], ch) : 0), 0);
