@@ -22,6 +22,8 @@ const WHITE = 34;   // sníh, nejsvětlejší odstín
 const BLACK = 118;  // černá vlna
 const PAPER = 10;   // písek, světlý odstín
 const SAVED_SOURCE_LIMIT = 6e6;
+// prst místo myši (telefon, tablet)
+const TOUCH = matchMedia('(pointer: coarse)').matches;
 
 function defaults() {
   return {
@@ -397,8 +399,11 @@ function finishJob({ id, bytes, rgba }) {
 }
 
 /** Počká, až náhled odpovídá aktuálnímu stavu (před stažením). */
+/** Je náhled hotový podle současného nastavení? */
+const isFresh = () => Boolean(!job && result && base && base.key === baseKey());
+
 function fresh() {
-  if (!job && result && base && base.key === baseKey()) return Promise.resolve();
+  if (isFresh()) return Promise.resolve();
   return new Promise((resolve) => {
     waiters.push(resolve);
     render();
@@ -2224,7 +2229,9 @@ async function exportFile() {
   if (!result) return;
   download(await exportBlob(), `${baseName()}.mapart.json`);
   const n = state.columns * state.rows;
-  toast(`Staženo: ${baseName()}.mapart.json (${n} ${plural(n, 'mapa', 'mapy', 'map')}). Teď ho pošli správci serveru.`);
+  // v telefonu soubor zmizí ve stažených souborech a děti pak neví, kde ho hledat
+  const next = TOUCH ? 'Najdeš ho ve stažených souborech, pošli ho správci serveru.' : 'Teď ho pošli správci serveru.';
+  toast(`Staženo: ${baseName()}.mapart.json (${n} ${plural(n, 'mapa', 'mapy', 'map')}). ${next}`);
 }
 $('#export').addEventListener('click', exportFile);
 
@@ -2251,6 +2258,11 @@ $('#download-top').addEventListener('click', exportFile);
 /** Obrázek map zvětšený celými násobky (ostré body) na nejvýš 2048 bodů. */
 async function pngBlob() {
   await fresh();
+  const c = pngCanvas();
+  return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG se nepovedl.'))), 'image/png'));
+}
+
+function pngCanvas() {
   const { W, H } = result;
   const k = Math.max(1, Math.floor(2048 / Math.max(W, H)));
   const src = document.createElement('canvas');
@@ -2261,7 +2273,16 @@ async function pngBlob() {
   const x = c.getContext('2d');
   x.imageSmoothingEnabled = false;
   x.drawImage(src, 0, 0, W * k, H * k);
-  return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG se nepovedl.'))), 'image/png'));
+  return c;
+}
+
+/** Totéž hned, bez čekání: Safari dovolí sdílet jen v tu chvíli, kdy se klikne. */
+function pngFileNow(name) {
+  const url = pngCanvas().toDataURL('image/png');
+  const bin = atob(url.slice(url.indexOf(',') + 1));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new File([bytes], name, { type: 'image/png' });
 }
 
 $('#export-png').addEventListener('click', async () => {
@@ -2282,6 +2303,27 @@ $('#copy-png').addEventListener('click', async () => {
     toast(`Obrázek je ve schránce. Vlož ho třeba do zprávy (${MAC ? '⌘V' : 'Ctrl+V'}).`);
   } catch {
     toast('Do schránky to nešlo. Stáhni obrázek jako PNG.', { error: true });
+  }
+});
+
+// Na telefonu a tabletu je u obrázku nejužitečnější sdílení: odtud jde uložit do fotek nebo poslat
+// do zprávy. Stažený obrázek skončí ve stažených souborech, kde ho skoro nikdo nehledá.
+let canSharePng = false;
+try { canSharePng = TOUCH && !!navigator.share && !!navigator.canShare?.({ files: [new File([''], 'mapa.png', { type: 'image/png' })] }); } catch { canSharePng = false; }
+if (canSharePng) {
+  $('#share-png').hidden = false;
+  $('#copy-png').hidden = true;
+}
+$('#share-png').addEventListener('click', async () => {
+  if (!result) return;
+  const name = `${baseName()}.png`;
+  const file = isFresh() ? pngFileNow(name) : new File([await pngBlob()], name, { type: 'image/png' });
+  try {
+    await navigator.share({ files: [file], title: state.item.name.trim() || 'Mapy do Minecraftu' });
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+    download(file, name);
+    toast('Poslat se nepovedlo, obrázek jsem místo toho stáhl.');
   }
 });
 
