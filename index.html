@@ -390,6 +390,7 @@
       <h4>Obrázek</h4>
       <ul class="help-tips">
         <li class="touch-only">Obrázek v náhledu posuneš tažením prstem a přiblížíš sevřením dvou prstů.</li>
+        <li class="touch-only">Když náhled při ladění dole v panelu odjede nahoru, ukáže se malý v rohu. Klepnutím na něj se vrátíš k velkému, tažením ho přesuneš do jiného rohu.</li>
         <li>Víc map znamená víc detailů, ale i víc rámečků na zdi. Na fotku stačí 2 × 2, na nápis jedna.</li>
         <li>Obrázek z internetu s bílým pozadím? Zapni v části Obrázek „Odstranit pozadí“ a vyber si vlastní barvu pozadí, nebo nech průhledné.</li>
         <li>Zmenšená fotka bývá rozmazaná, posuvník <em>Ostrost</em> jí vrátí detaily.</li>
@@ -449,6 +450,7 @@
     </div>
   </dialog>
 
+  <button class="peek" id="peek" type="button" hidden aria-label="Zpět na náhled" title="Zpět na náhled (tažením ho přesuneš do jiného rohu)"><canvas aria-hidden="true"></canvas></button>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <noscript><p class="noscript">Pro spuštění je potřeba zapnout JavaScript.</p></noscript>

@@ -48,6 +48,8 @@ let strokeQueued = false;
 let img = null;      // převedený obrázek bez nápisů: { key, W, H, bytes, orig } (nápisy se kreslí zvlášť, převod je pomalý)
 let base = null;     // výsledek bez ručních úprav: { key, W, H, bytes, orig, boxes } (+ from, texts, fonts pro patchTexts)
 let composeLater = 0; // odložené složení po překreslení nápisu (patchTexts)
+let peekOn = false;   // náhled v rohu je vidět (mobil, velký náhled odjel nahoru)
+let peekQueued = false;
 const paintLayer = new Uint8Array(LAYER * LAYER); // 0 = bez úpravy, 1 = průhledná, jinak barva
 let paintCount = 0;
 let tool = 'move';
@@ -849,6 +851,83 @@ function drawView() {
   if (viewCanvas.width !== W || viewCanvas.height !== H) { viewCanvas.width = W; viewCanvas.height = H; }
   vctx.putImageData(new ImageData(viewPixels(), W, H), 0, 0);
   layoutView();
+  queuePeek();
+}
+
+// ---------- náhled v rohu ----------
+// Na mobilu je panel pod náhledem: při ladění jasu nebo psaní nápisu velký náhled odjede nahoru.
+// Malá kopie v rohu ukazuje výsledek dál, klepnutí vrátí stránku k velkému náhledu.
+const peek = $('#peek');
+const pctx = peek.querySelector('canvas').getContext('2d');
+const PEEK = 92; // delší strana v bodech stránky
+if ('IntersectionObserver' in window) {
+  new IntersectionObserver(([e]) => {
+    // ukázat, až je z náhledu vidět jen kousek a odjel nahoru (dolů z něj stránka nevede)
+    peekOn = !$('#viewer').hidden && e.intersectionRatio < 0.3 && e.boundingClientRect.top < 0;
+    peek.hidden = !peekOn;
+    if (peekOn) drawPeek();
+  }, { threshold: [0, 0.3], rootMargin: '-56px 0px 0px 0px' }).observe(wrap);
+}
+// tažením jde přesunout do jiného rohu (zapamatuje se), klepnutí vrátí k velkému náhledu
+peek.dataset.corner = (() => { try { return localStorage.getItem('mapart:peek') || 'tr'; } catch { return 'tr'; } })();
+let peekDrag = null;
+let peekDropped = 0;
+peek.addEventListener('pointerdown', (e) => {
+  peekDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+  peek.setPointerCapture?.(e.pointerId);
+});
+peek.addEventListener('pointermove', (e) => {
+  if (!peekDrag || e.pointerId !== peekDrag.id) return;
+  const dx = e.clientX - peekDrag.x, dy = e.clientY - peekDrag.y;
+  if (!peekDrag.moved && Math.hypot(dx, dy) < 8) return;
+  peekDrag.moved = true;
+  peek.classList.add('dragging');
+  peek.style.transform = `translate(${dx}px, ${dy}px)`;
+});
+const dropPeek = (e) => {
+  if (!peekDrag || e.pointerId !== peekDrag.id) return;
+  const { moved } = peekDrag;
+  peekDrag = null;
+  if (!moved) return;
+  const r = peek.getBoundingClientRect();
+  peek.classList.remove('dragging');
+  const corner = (r.top + r.height / 2 < innerHeight / 2 ? 't' : 'b') + (r.left + r.width / 2 < innerWidth / 2 ? 'l' : 'r');
+  peek.style.transform = '';
+  peek.dataset.corner = corner;
+  peekDropped = performance.now(); // klepnutí, které po tažení případně přijde, nic nedělá
+  try { localStorage.setItem('mapart:peek', corner); } catch { /* jen se nezapamatuje */ }
+};
+peek.addEventListener('pointerup', dropPeek);
+peek.addEventListener('pointercancel', dropPeek);
+peek.addEventListener('click', () => {
+  if (performance.now() - peekDropped < 500) return;
+  wrap.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+});
+
+function queuePeek() {
+  if (!peekOn || peekQueued) return;
+  peekQueued = true;
+  requestAnimationFrame(drawPeek);
+}
+
+function drawPeek() {
+  peekQueued = false;
+  const W = viewCanvas.width, H = viewCanvas.height;
+  if (!peekOn || !W || !H) return;
+  const k = PEEK / Math.max(W, H);
+  const cw = Math.max(8, Math.round(W * k)), ch = Math.max(8, Math.round(H * k));
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  const c = pctx.canvas;
+  const bw = Math.round(cw * dpr), bh = Math.round(ch * dpr);
+  if (c.width !== bw || c.height !== bh) {
+    c.width = bw; c.height = bh;
+    c.style.width = `${cw}px`; c.style.height = `${ch}px`;
+  }
+  // malá mapa se zvětší po bodech (ostře), velká zmenší s vyhlazením
+  pctx.imageSmoothingEnabled = bw < W;
+  pctx.imageSmoothingQuality = 'high';
+  pctx.clearRect(0, 0, bw, bh);
+  pctx.drawImage(viewCanvas, 0, 0, bw, bh);
 }
 
 function layoutView() {
@@ -1039,6 +1118,7 @@ function drawStroke() {
   if (highlight >= 0 || (view !== 'result' && view !== 'frames')) { drawView(); return; }
   if (view === 'result' || invisibleFrames) {
     vctx.putImageData(new ImageData(rgba, W, H), 0, 0, x0, y0, x1 - x0, y1 - y0);
+    queuePeek();
     return;
   }
   // na zdi: průhledné body ukážou pozadí rámečku
@@ -1055,6 +1135,7 @@ function drawStroke() {
     }
   }
   vctx.putImageData(new ImageData(part, w, h), x0, y0);
+  queuePeek();
 }
 
 /** Přebarví souvislou plochu stejné barvy. Vrací počet bodů. */
