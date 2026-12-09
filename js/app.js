@@ -3,6 +3,7 @@ import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES,
 import { MAP, DITHERS, quantize, adjust, nearestByte, bytesToRgba, paintText, colorCounts } from './convert.js';
 import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
 import { pixelTextMask } from './pixelfont.js';
+import { LAYER, encodeLayer, decodeLayer, line, region } from './paint.js';
 import * as store from './store.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -27,13 +28,22 @@ function defaults() {
     brightness: 0, contrast: 0, saturation: 0,
     mode: 'all', dither: 'floyd', strength: 85, exclude: [],
     texts: [],
+    paint: [],     // ruční úpravy bodů: běhy [y, x, délka, barva, …], barva 1 = průhledná
     item: { name: '', nameColor: 'gold', lore: '' },
     player: '',
   };
 }
 
 let state = defaults();
-let source = null;   // { url, name, img, w, h, mips }
+let source = null;   // { id, url, name, img, w, h, mips }
+let sourceIds = 0;
+let fontsVersion = 0;
+let base = null;     // výsledek bez ručních úprav: { key, W, H, bytes, orig, boxes }
+const paintLayer = new Uint8Array(LAYER * LAYER); // 0 = bez úpravy, 1 = průhledná, jinak barva
+let paintCount = 0;
+let tool = 'move';
+let brush = 1;
+let paintColor = BLACK; // -1 = průhledná
 let result = null;   // { W, H, bytes, rgba, orig, boxes, counts }
 let view = 'result';
 let autoView = true;
@@ -72,6 +82,7 @@ function sanitize(raw) {
     strength: int(raw.strength, 0, 100, 85),
     exclude: Array.isArray(raw.exclude) ? [...new Set(raw.exclude.filter((b) => paletteByte(b, -1) >= 0))].slice(0, 244) : [],
     texts: Array.isArray(raw.texts) ? raw.texts.slice(0, 20).map(sanitizeText) : [],
+    paint: sanitizePaint(raw.paint),
     item: {
       name: String(raw.item?.name ?? '').slice(0, 50),
       nameColor: oneOf(raw.item?.nameColor, Object.keys(TEXT_COLORS), 'gold'),
@@ -79,6 +90,19 @@ function sanitize(raw) {
     },
     player: String(raw.player ?? '').slice(0, 24),
   };
+}
+
+function sanitizePaint(raw) {
+  if (!Array.isArray(raw) || raw.length % 4) return [];
+  const out = [];
+  for (let i = 0; i < raw.length && out.length < 800000; i += 4) {
+    const y = raw[i], x = raw[i + 1], len = raw[i + 2], v = raw[i + 3];
+    if (![y, x, len, v].every(Number.isInteger)) continue;
+    if (y < 0 || y >= LAYER || x < 0 || len < 1 || x + len > LAYER) continue;
+    if (v !== 1 && !colorOfByte(v)) continue;
+    out.push(y, x, len, v);
+  }
+  return out;
 }
 
 function sanitizeText(t) {
@@ -171,7 +195,7 @@ async function loadSource(url, name, size) {
     img = await decodeImage(url);
     w = tw; h = th;
   }
-  return { url, name: String(name || 'obrázek').slice(0, 120), img, w, h, mips: buildMips(img) };
+  return { id: ++sourceIds, url, name: String(name || 'obrázek').slice(0, 120), img, w, h, mips: buildMips(img) };
 }
 
 async function setSource(url, name, size) {
@@ -240,7 +264,7 @@ function textMask(t, W, H) {
     const css = FONTS[t.font].css.replace('{s}', t.size);
     if (!fontsReady.has(css)) {
       fontsReady.add(css);
-      document.fonts?.load(css, 'AÁČŽ').then(() => requestRender(), () => {});
+      document.fonts?.load(css, 'AÁČŽ').then(() => { fontsVersion++; requestRender(); }, () => {});
     }
     if (textCanvas.width !== W || textCanvas.height !== H) { textCanvas.width = W; textCanvas.height = H; }
     tctx.clearRect(0, 0, W, H);
@@ -277,7 +301,51 @@ function requestRender() {
   requestAnimationFrame(() => { renderQueued = false; render(); });
 }
 
+/** Klíč všeho, na čem závisí základ obrázku (bez ručních úprav, názvu a hráče). */
+function baseKey() {
+  const { item, player, paint, ...rest } = state;
+  return `${source?.id ?? 0}|${fontsVersion}|${JSON.stringify(rest)}`;
+}
+
 function render() {
+  const key = baseKey();
+  if (!base || base.key !== key) base = computeBase(key);
+  compose();
+}
+
+const modeMaps = new Map();
+/** Bajt -> bajt povolený zvolenou paletou (pro ruční úpravy). */
+function modeMap() {
+  let m = modeMaps.get(state.mode);
+  if (!m) {
+    m = new Uint8Array(256);
+    for (let b = 4; b < 256; b++) m[b] = colorOfByte(b) ? inMode(b) : 0;
+    modeMaps.set(state.mode, m);
+  }
+  return m;
+}
+
+function compose() {
+  const { W, H } = base;
+  const bytes = Uint8Array.from(base.bytes);
+  if (paintCount) {
+    const mm = modeMap();
+    for (let y = 0; y < H; y++) {
+      const src = y * LAYER, dst = y * W;
+      for (let x = 0; x < W; x++) {
+        const v = paintLayer[src + x];
+        if (v) bytes[dst + x] = v === 1 ? 0 : mm[v];
+      }
+    }
+  }
+  result = { W, H, bytes, rgba: bytesToRgba(bytes), orig: base.orig, boxes: base.boxes, counts: colorCounts(bytes) };
+  drawView();
+  updateInfo();
+  updateSizeHint();
+  updateColorList();
+}
+
+function computeBase(key) {
   const W = state.columns * MAP, H = state.rows * MAP;
   if (work.width !== W || work.height !== H) { work.width = W; work.height = H; }
   wctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -338,11 +406,24 @@ function render() {
       orig[i * 4] = r; orig[i * 4 + 1] = g; orig[i * 4 + 2] = b; orig[i * 4 + 3] = 255;
     }
   }
-  result = { W, H, bytes, rgba: bytesToRgba(bytes), orig, boxes, counts: colorCounts(bytes) };
-  drawView();
-  updateInfo();
-  updateSizeHint();
-  updateColorList();
+  return { key, W, H, bytes, orig, boxes };
+}
+
+// ---------- ruční úpravy bodů ----------
+function encodePaint() {
+  const { runs, count } = encodeLayer(paintLayer);
+  paintCount = count;
+  return runs;
+}
+
+function decodePaint(runs) {
+  paintCount = decodeLayer(paintLayer, runs);
+}
+
+/** Nastaví celý stav (i vrstvu kreslení). */
+function setState(next) {
+  state = next;
+  decodePaint(state.paint);
 }
 
 // ---------- náhled ----------
@@ -429,14 +510,22 @@ function drawOverlay(cw, ch) {
     const p = 2 * k;
     parts.push(`<rect class="sel" x="${box.x0 - p}" y="${box.y0 - p}" width="${box.x1 - box.x0 + 2 * p}" height="${box.y1 - box.y0 + 2 * p}"/>`);
   }
+  parts.push('<rect id="brush" class="brush" x="0" y="0" width="1" height="1" style="display:none"/>');
   svg.innerHTML = parts.join('');
+  updateBrush();
+  const grid = $('#pixel-grid');
+  const showGrid = tool !== 'move' && viewScale >= 6;
+  grid.hidden = !showGrid;
+  if (showGrid) grid.style.backgroundSize = `${viewScale}px ${viewScale}px`;
 }
 
 function defaultInfo() {
   if (!result) return '';
   const n = state.columns * state.rows;
   const colors = result.counts.size;
-  return `${n} ${plural(n, 'mapa', 'mapy', 'map')} · ${result.W} × ${result.H} bodů · ${colors} ${plural(colors, 'barva', 'barvy', 'barev')}`;
+  let text = `${n} ${plural(n, 'mapa', 'mapy', 'map')} · ${result.W} × ${result.H} bodů · ${colors} ${plural(colors, 'barva', 'barvy', 'barev')}`;
+  if (paintCount) text += ` · ${fmtN(paintCount)} ${plural(paintCount, 'bod upravený', 'body upravené', 'bodů upravených')} ručně`;
+  return text;
 }
 
 function updateInfo(text) {
@@ -486,12 +575,92 @@ function zoomAround(p, factor) {
 const pointers = new Map();
 let drag = null;
 let pinch = null;
+let stroke = null;   // tah tužkou nebo gumou
+let pan = null;      // posun pohledu (mezerník nebo prostřední tlačítko)
+let spaceHeld = false;
+let hoverPx = null;
+let wheelAcc = 0;
+
+const PAINT_TOOLS = ['pencil', 'eraser', 'fill', 'picker'];
+
+function pixelAt(e) {
+  const p = toPx(e);
+  return { x: Math.floor(p.x), y: Math.floor(p.y) };
+}
+
+const inside = (q) => q.x >= 0 && q.y >= 0 && q.x < result.W && q.y < result.H;
+const paintValue = () => (tool === 'eraser' ? 0 : paintColor < 0 ? 1 : paintColor);
+
+/** Čtvercový štětec se středem v bodě. */
+function stamp(x, y, value) {
+  const o = Math.floor((brush - 1) / 2);
+  const y1 = Math.min(result.H, y - o + brush), x1 = Math.min(result.W, x - o + brush);
+  for (let yy = Math.max(0, y - o); yy < y1; yy++) {
+    const row = yy * LAYER;
+    for (let xx = Math.max(0, x - o); xx < x1; xx++) paintLayer[row + xx] = value;
+  }
+}
+
+/** Přebarví souvislou plochu stejné barvy. Vrací počet bodů. */
+function floodFill(x, y, value) {
+  const { W, bytes } = result;
+  const want = value === 1 ? 0 : value === 0 ? -1 : modeMap()[value];
+  if (bytes[y * W + x] === want) return 0;
+  const idx = region(bytes, W, result.H, x, y);
+  for (const i of idx) {
+    const px = i % W;
+    paintLayer[((i - px) / W) * LAYER + px] = value;
+  }
+  return idx.length;
+}
+
+function finishPaint() {
+  state.paint = encodePaint();
+  requestRender();
+  changed();
+  updatePaintUi();
+}
+
+function endStroke() {
+  if (!stroke) return;
+  stroke = null;
+  finishPaint();
+}
+
+function pickFrom(q) {
+  const b = result.bytes[q.y * result.W + q.x];
+  paintColor = b >= 4 ? b : -1;
+  setTool(lastPaintTool);
+  const c = colorOfByte(b);
+  updateInfo(`Barva tužky: ${c ? `${c.name}, ${SHADE_NAMES[c.shade]}` : 'průhledná'}`);
+}
 
 viewCanvas.addEventListener('pointerdown', (e) => {
-  if (!result || e.button > 0) return;
+  if (!result || e.button > 1) return;
   viewCanvas.focus({ preventScroll: true });
-  viewCanvas.setPointerCapture(e.pointerId);
+  try { viewCanvas.setPointerCapture(e.pointerId); } catch { /* ukazatel už není aktivní */ }
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (e.button === 1 || spaceHeld) {
+    e.preventDefault();
+    pan = { sx: e.clientX, sy: e.clientY, left: wrap.scrollLeft, top: wrap.scrollTop };
+    viewCanvas.classList.add('dragging');
+    return;
+  }
+  if (PAINT_TOOLS.includes(tool)) {
+    if (pointers.size > 1) { endStroke(); return; }
+    const q = pixelAt(e);
+    if (!inside(q)) return;
+    if (tool === 'picker') { pickFrom(q); return; }
+    if (tool === 'fill') {
+      if (floodFill(q.x, q.y, paintValue())) { paintCount = Math.max(paintCount, 1); finishPaint(); }
+      return;
+    }
+    stroke = { last: q, value: paintValue() };
+    paintCount = Math.max(paintCount, 1);
+    stamp(q.x, q.y, stroke.value);
+    requestRender();
+    return;
+  }
   if (pointers.size === 2 && source) {
     drag = null;
     const [a, b] = [...pointers.values()];
@@ -514,6 +683,20 @@ viewCanvas.addEventListener('pointerdown', (e) => {
 
 viewCanvas.addEventListener('pointermove', (e) => {
   if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pan) {
+    wrap.scrollLeft = pan.left - (e.clientX - pan.sx);
+    wrap.scrollTop = pan.top - (e.clientY - pan.sy);
+    return;
+  }
+  if (stroke) {
+    const q = pixelAt(e);
+    line(stroke.last, q, (x, y) => stamp(x, y, stroke.value));
+    stroke.last = q;
+    hoverPx = q;
+    updateBrush();
+    requestRender();
+    return;
+  }
   if (pinch && pointers.size >= 2) {
     const [a, b] = [...pointers.values()];
     const dist = Math.hypot(a.x - b.x, a.y - b.y);
@@ -524,7 +707,13 @@ viewCanvas.addEventListener('pointermove', (e) => {
     pinch = { dist, mid };
     return;
   }
-  if (!drag) { hoverInfo(e); return; }
+  if (!drag) {
+    hoverInfo(e);
+    const q = result ? pixelAt(e) : null;
+    hoverPx = q && inside(q) ? q : null;
+    updateBrush();
+    return;
+  }
   const dx = (e.clientX - drag.sx) / viewScale, dy = (e.clientY - drag.sy) / viewScale;
   if (drag.kind === 'text') {
     const t = state.texts[drag.i];
@@ -541,7 +730,13 @@ viewCanvas.addEventListener('pointermove', (e) => {
 function endPointer(e) {
   pointers.delete(e.pointerId);
   if (pointers.size < 2) pinch = null;
-  if (pointers.size === 0 && drag) {
+  if (pointers.size) return;
+  if (pan) {
+    pan = null;
+    viewCanvas.classList.remove('dragging');
+  }
+  endStroke();
+  if (drag) {
     drag = null;
     viewCanvas.classList.remove('dragging');
     changed();
@@ -549,20 +744,94 @@ function endPointer(e) {
 }
 viewCanvas.addEventListener('pointerup', endPointer);
 viewCanvas.addEventListener('pointercancel', endPointer);
-viewCanvas.addEventListener('pointerleave', () => { if (!drag) updateInfo(); });
+viewCanvas.addEventListener('pointerleave', () => {
+  hoverPx = null;
+  updateBrush();
+  if (!drag) updateInfo();
+});
 
 viewCanvas.addEventListener('wheel', (e) => {
-  if (!source || !result || !(e.ctrlKey || e.metaKey)) return;
+  if (!result || !(e.ctrlKey || e.metaKey)) return;
   e.preventDefault();
+  if (tool !== 'move' || !source) {
+    // při kreslení kolečko přibližuje pohled, obrázek zůstane na místě
+    wheelAcc += e.deltaY;
+    if (Math.abs(wheelAcc) < 40) return;
+    setViewZoom(wheelAcc < 0 ? 1 : -1);
+    wheelAcc = 0;
+    return;
+  }
   zoomAround(toPx(e), Math.exp(-e.deltaY * 0.01));
 }, { passive: false });
 
 viewCanvas.addEventListener('dblclick', (e) => {
-  if (!source || !result || hitText(toPx(e)) >= 0) return;
+  if (tool !== 'move' || !source || !result || hitText(toPx(e)) >= 0) return;
   Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0 });
   syncZoomControl();
   requestRender();
   changed();
+});
+
+// ---------- nástroje kreslení ----------
+let lastPaintTool = 'pencil';
+
+function setTool(t) {
+  tool = t;
+  if (t === 'pencil' || t === 'fill') lastPaintTool = t;
+  if (t !== 'move' && view === 'original') setView('result');
+  if (t !== 'move' && selected >= 0) select(-1);
+  updatePaintUi();
+  if (result) layoutView();
+}
+
+function updatePaintUi() {
+  $$('[data-tool]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === tool)));
+  const painting = tool !== 'move';
+  $('#paint-opts').hidden = !painting;
+  $('#brush-stepper').hidden = !(tool === 'pencil' || tool === 'eraser');
+  $('#paint-color').hidden = tool === 'eraser';
+  $('#paint-swatch').style.background = paintColor < 0 ? '' : rgbCss(inMode(paintColor));
+  $('#paint-swatch').classList.toggle('none', paintColor < 0);
+  $('#brush-out').textContent = String(brush);
+  $('#paint-clear').hidden = !paintCount;
+  viewCanvas.dataset.tool = tool;
+  updateBrush();
+}
+
+/** Rámeček štětce pod myší. */
+function updateBrush() {
+  const r = $('#brush');
+  if (!r) return;
+  const show = Boolean(hoverPx) && tool !== 'move' && !pan;
+  r.style.display = show ? '' : 'none';
+  if (!show) return;
+  const size = tool === 'pencil' || tool === 'eraser' ? brush : 1;
+  const o = Math.floor((size - 1) / 2);
+  r.setAttribute('x', hoverPx.x - o);
+  r.setAttribute('y', hoverPx.y - o);
+  r.setAttribute('width', size);
+  r.setAttribute('height', size);
+}
+
+$$('[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
+$$('[data-brush]').forEach((b) => b.addEventListener('click', () => {
+  brush = Math.min(16, Math.max(1, brush + Number(b.dataset.brush)));
+  updatePaintUi();
+}));
+$('#paint-color').addEventListener('click', () => {
+  pickColor('Barva tužky a výplně', paintColor, (b) => {
+    paintColor = b;
+    if (tool === 'picker' || tool === 'move') setTool(lastPaintTool);
+    updatePaintUi();
+  }, { transparent: true });
+});
+$('#paint-clear').addEventListener('click', () => {
+  decodePaint([]);
+  state.paint = [];
+  requestRender();
+  changed();
+  updatePaintUi();
+  toast('Kreslení je smazané. Vrátíš ho tlačítkem Zpět (Ctrl+Z).');
 });
 
 viewCanvas.addEventListener('keydown', (e) => {
@@ -648,7 +917,7 @@ function scheduleSave() {
 }
 
 function restore(s) {
-  state = sanitize(JSON.parse(s));
+  setState(sanitize(JSON.parse(s)));
   if (selected >= state.texts.length) selected = -1;
   syncPanel();
   render();
@@ -693,12 +962,27 @@ document.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || $('#viewer').hidden || document.querySelector('dialog[open]')) return;
   if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
   const views = { 1: 'result', 2: 'frames', 3: 'original' };
-  if (views[e.key]) setView(views[e.key]);
+  const tools = { v: 'move', b: 'pencil', e: 'eraser', g: 'fill', i: 'picker' };
+  const key = e.key.toLowerCase();
+  if (e.code === 'Space' && (e.target === viewCanvas || e.target === document.body)) {
+    spaceHeld = true;
+    viewCanvas.classList.add('pan');
+  } else if (views[e.key]) setView(views[e.key]);
+  else if (tools[key]) setTool(tools[key]);
+  else if (e.key === '[' || e.key === ']') {
+    brush = Math.min(16, Math.max(1, brush + (e.key === ']' ? 1 : -1)));
+    updatePaintUi();
+  }
   else if (e.key === '+' || e.key === '=') setViewZoom(1);
   else if (e.key === '-') setViewZoom(-1);
   else if (e.key === '0') { autoView = true; layoutView(); }
   else return;
   e.preventDefault();
+});
+document.addEventListener('keyup', (e) => {
+  if (e.code !== 'Space') return;
+  spaceHeld = false;
+  viewCanvas.classList.remove('pan');
 });
 
 // ---------- panel ----------
@@ -805,6 +1089,7 @@ function syncPanel() {
   updateSizeHint();
   renderTextCards();
   renderTooltip();
+  updatePaintUi();
 }
 
 $$('[data-step]').forEach((b) => b.addEventListener('click', () => {
@@ -1054,14 +1339,26 @@ $('#add-text').addEventListener('click', () => {
 });
 
 // ---------- výběr barvy ----------
-function pickColor(title, current, onPick) {
+function pickColor(title, current, onPick, { transparent = false } = {}) {
   const dlg = $('#picker');
   const grid = $('#picker-grid');
   const hover = $('#picker-hover');
   $('#picker-title').textContent = title;
   const shades = [3, 0, 1, 2].filter((s) => PALETTE_MODES[state.mode].shades.includes(s));
-  const cur = inMode(current);
+  const cur = current < 0 ? -1 : inMode(current);
   grid.replaceChildren();
+  if (transparent) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'none';
+    b.textContent = 'Průhledná';
+    if (cur < 0) b.classList.add('on');
+    const show = () => { hover.textContent = 'Průhledná: v rámečku na zdi bude vidět, co je za mapou.'; };
+    b.addEventListener('pointerenter', show);
+    b.addEventListener('focus', show);
+    b.addEventListener('click', () => { dlg.close(); onPick(-1); });
+    grid.append(b);
+  }
   for (const [id] of BASE_COLORS) {
     for (const sh of shades) {
       const c = colorOfByte(id * 4 + sh);
@@ -1319,7 +1616,7 @@ function stash() {
 
 function unstash(prev) {
   source = prev.source;
-  state = sanitize(JSON.parse(prev.state));
+  setState(sanitize(JSON.parse(prev.state)));
   if (source) store.set('source', { url: source.url, name: source.name });
   else store.del('source');
   store.set('state', state);
@@ -1347,7 +1644,7 @@ async function openProject(file) {
   if (settings) {
     if (src?.url) await setSource(String(src.url), src.name);
     else { source = null; store.del('source'); }
-    state = sanitize(settings);
+    setState(sanitize(settings));
   } else {
     // jen hotové mapy bez projektu: ukázat je jako ostrý obrázek (vyjdou bod po bodu stejně)
     const bytes = joinTiles(parsed.maps, parsed.columns, parsed.rows);
@@ -1355,7 +1652,7 @@ async function openProject(file) {
     c.width = parsed.columns * MAP; c.height = parsed.rows * MAP;
     c.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), c.width, c.height), 0, 0);
     await setSource(c.toDataURL('image/png'), 'mapy ze souboru.png');
-    state = { ...defaults(), columns: parsed.columns, rows: parsed.rows, fit: 'stretch', pixelArt: true, dither: 'none' };
+    setState({ ...defaults(), columns: parsed.columns, rows: parsed.rows, fit: 'stretch', pixelArt: true, dither: 'none' });
   }
   state.item = { name: parsed.item.name, nameColor: oneOf(parsed.item.nameColor, Object.keys(TEXT_COLORS), 'gold'), lore: parsed.item.lore.join('\n') };
   state.player = parsed.player ?? '';
@@ -1373,7 +1670,8 @@ async function openImage(file) {
   const url = await readDataUrl(file);
   const prev = stash();
   await setSource(url, file.name, file.size);
-  Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false });
+  Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, paint: [] });
+  decodePaint([]);
   const small = Math.max(source.w, source.h) <= 160;
   state.pixelArt = small;
   if (small) state.dither = 'none';
@@ -1434,7 +1732,7 @@ document.addEventListener('paste', (e) => {
 
 $('#blank-btn').addEventListener('click', () => {
   opened = true;
-  state = defaults();
+  setState(defaults());
   source = null;
   store.del('source');
   state.background = PAPER;
@@ -1450,7 +1748,7 @@ $('#blank-btn').addEventListener('click', () => {
 
 $('#new-btn').addEventListener('click', () => {
   const prev = stash();
-  state = defaults();
+  setState(defaults());
   source = null;
   result = null;
   selected = -1;
@@ -1522,7 +1820,7 @@ async function init() {
       const restored = savedSource?.url ? await loadSource(savedSource.url, savedSource.name) : null;
       if (opened) return;
       source = restored;
-      state = sanitize(saved);
+      setState(sanitize(saved));
       showEditor();
       syncPanel();
       render();
@@ -1531,7 +1829,7 @@ async function init() {
     } catch {
       if (opened) return;
       source = null;
-      state = defaults();
+      setState(defaults());
     }
   }
   if (!opened) showStart();

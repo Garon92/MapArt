@@ -100,21 +100,34 @@ button { cursor: pointer; }
 .small { font-size: 13px; }
 
 /* Náhled */
-.viewer { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 10px; }
+.viewer { container-type: inline-size; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 10px; }
 .view-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .seg { display: inline-flex; padding: 3px; border-radius: 11px; background: var(--paper); border: 1px solid var(--line); }
 .seg button { border: 0; background: transparent; padding: 5px 11px; border-radius: 8px; font-weight: 600; font-size: 14px; color: var(--muted); }
 .seg button[aria-pressed='true'] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
 .zoom, .history { display: inline-flex; align-items: center; gap: 2px; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 38px; margin: -2px 0 10px; }
+@container (max-width: 720px) {
+  .tool-seg button span { display: none; }
+  .tool-seg button { padding: 6px 9px; }
+}
+.tool-seg button { display: inline-flex; align-items: center; gap: 6px; }
+.tool-seg svg { flex: none; }
+.paint-opts { display: flex; align-items: center; gap: 6px; }
+#paint-clear { margin-left: auto; }
 .zoom-label { min-width: 72px; height: 32px; padding: 0 6px; border: 0; border-radius: 8px; background: transparent; text-align: center; font-variant-numeric: tabular-nums; font-size: 14px; color: var(--muted); }
 .zoom-label:hover { background: var(--hover); }
 .icon-btn:disabled { opacity: .35; cursor: default; background: transparent; }
-.canvas-wrap { display: grid; place-items: center; overflow: auto; height: calc(100vh - var(--header) - 140px); min-height: 300px; border-radius: 10px; background-color: var(--check-b); background-image: linear-gradient(45deg, var(--check-a) 25%, transparent 25%, transparent 75%, var(--check-a) 75%), linear-gradient(45deg, var(--check-a) 25%, transparent 25%, transparent 75%, var(--check-a) 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
+.canvas-wrap { display: grid; place-items: center; overflow: auto; height: calc(100vh - var(--header) - 186px); min-height: 300px; border-radius: 10px; background-color: var(--check-b); background-image: linear-gradient(45deg, var(--check-a) 25%, transparent 25%, transparent 75%, var(--check-a) 75%), linear-gradient(45deg, var(--check-a) 25%, transparent 25%, transparent 75%, var(--check-a) 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
 .canvas-wrap.wall { background-color: var(--wall); background-image: linear-gradient(var(--wall-dark) 2px, transparent 2px), linear-gradient(90deg, var(--wall-dark) 2px, transparent 2px); background-size: 48px 48px; background-position: -1px -1px; }
 .canvas-box { position: relative; margin: 16px; line-height: 0; }
 #view { display: block; image-rendering: pixelated; touch-action: none; cursor: grab; max-width: none; outline-offset: 4px; }
 #view.smooth { image-rendering: auto; }
 #view.dragging { cursor: grabbing; }
+#view[data-tool='pencil'], #view[data-tool='eraser'], #view[data-tool='fill'], #view[data-tool='picker'] { cursor: crosshair; }
+#view.pan { cursor: grab; }
+.pixel-grid { position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(to right, rgb(0 0 0 / .16) 1px, transparent 1px), linear-gradient(to bottom, rgb(0 0 0 / .16) 1px, transparent 1px); }
+#overlay .brush { fill: none; stroke: #fff; stroke-width: 1.5px; vector-effect: non-scaling-stroke; mix-blend-mode: difference; }
 .wall #view { box-shadow: 0 0 0 3px #4a3519, 0 0 0 4px rgb(0 0 0 / .35), 0 14px 30px rgb(0 0 0 / .45); }
 #overlay { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
 #overlay .grid-b { stroke: rgb(0 0 0 / .45); stroke-width: 3px; vector-effect: non-scaling-stroke; }

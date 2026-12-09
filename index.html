@@ -78,7 +78,7 @@
     </a>
     <div class="top-actions">
       <button class="btn ghost" id="new-btn" type="button" hidden>Nový</button>
-      <button class="btn ghost" id="open-btn" type="button" title="Otevřít uložený soubor .mapart.json">Otevřít<span class="long">&nbsp;soubor</span></button>
+      <button class="btn ghost" id="open-btn" type="button" title="Otevřít uložený soubor .mapart.json">Otevřít<span class="long">soubor</span></button>
       <button class="btn primary" id="download-top" type="button" title="Stáhnout soubor .mapart.json (Ctrl+S)" hidden>Stáhnout</button>
       <button class="icon-btn" id="theme-toggle" type="button" aria-label="Přepnout světlý a tmavý vzhled"></button>
     </div>
@@ -116,9 +116,24 @@
             <button class="icon-btn" type="button" id="zoom-in" aria-label="Zvětšit náhled" title="Zvětšit (klávesa +)">+</button>
           </div>
         </div>
+        <div class="tools" role="toolbar" aria-label="Nástroje">
+          <div class="seg tool-seg" role="group" aria-label="Nástroj">
+            <button type="button" data-tool="move" aria-pressed="true" title="Posun obrázku a nápisů (V)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18M12 3 9.5 5.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/></svg><span>Posun</span></button>
+            <button type="button" data-tool="pencil" aria-pressed="false" title="Tužka: kreslí po bodech (B)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/><path d="m14.5 5.5 3 3"/></svg><span>Tužka</span></button>
+            <button type="button" data-tool="eraser" aria-pressed="false" title="Guma: vrátí body z obrázku (E)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l9.6-9.6a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L11 21"/><path d="M22 21H7M5 11l9 9"/></svg><span>Guma</span></button>
+            <button type="button" data-tool="fill" aria-pressed="false" title="Výplň: přebarví souvislou plochu jedné barvy (G)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2a2 2 0 0 0 2.8 0z"/><path d="m5 2 5 5M2 13h15M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4"/></svg><span>Výplň</span></button>
+            <button type="button" data-tool="picker" aria-pressed="false" title="Kapátko: vezme barvu z náhledu (I)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3z"/></svg><span>Kapátko</span></button>
+          </div>
+          <div class="paint-opts" id="paint-opts" hidden>
+            <button class="swatch-btn" type="button" id="paint-color" title="Barva tužky a výplně"><span class="swatch" id="paint-swatch"></span>Barva</button>
+            <span class="stepper mini" id="brush-stepper" title="Velikost štětce v bodech (klávesy [ a ])"><button type="button" data-brush="-1" aria-label="Menší štětec">−</button><output id="brush-out">1</output><button type="button" data-brush="1" aria-label="Větší štětec">+</button></span>
+          </div>
+          <button class="btn small ghost" type="button" id="paint-clear" hidden>Smazat kreslení</button>
+        </div>
         <div class="canvas-wrap" id="canvas-wrap">
           <div class="canvas-box">
-            <canvas id="view" tabindex="0" aria-label="Náhled map. Tažením posuneš obrázek nebo nápis, šipkami o jeden bod."></canvas>
+            <canvas id="view" tabindex="0" aria-label="Náhled map. Tažením posuneš obrázek nebo nápis, šipkami o jeden bod. Nástroji nad náhledem jde kreslit po bodech."></canvas>
+            <div class="pixel-grid" id="pixel-grid" hidden></div>
             <svg id="overlay" aria-hidden="true"></svg>
           </div>
         </div>

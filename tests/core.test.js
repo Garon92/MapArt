@@ -192,3 +192,39 @@ test('vyřazené barvy obrázek nepoužije, a když by nezbyla žádná, vyřaze
   assert.equal(nearestByte('all', ...colorOfByte(grass).rgb), grass);
   assert.notEqual(nearestByte('all', ...colorOfByte(grass).rgb, [grass]), grass);
 });
+
+test('kreslení: vrstva jde uložit do běhů a zpět beze ztráty', async () => {
+  const { LAYER, encodeLayer, decodeLayer } = await import('../js/paint.js');
+  const layer = new Uint8Array(LAYER * LAYER);
+  layer.fill(118, 5 * LAYER + 10, 5 * LAYER + 20);   // černý běh
+  layer[5 * LAYER + 20] = 1;                          // průhledný bod hned za ním
+  layer[1023 * LAYER + 1023] = 34;                    // poslední bod vrstvy
+  const { runs, count } = encodeLayer(layer);
+  assert.deepEqual(runs, [5, 10, 10, 118, 5, 20, 1, 1, 1023, 1023, 1, 34]);
+  assert.equal(count, 12);
+  const back = new Uint8Array(LAYER * LAYER).fill(7);
+  assert.equal(decodeLayer(back, runs), 12);
+  assert.deepEqual(back, layer);
+});
+
+test('kreslení: čára nemá mezery a výplň zůstane uvnitř své barvy', async () => {
+  const { line, region } = await import('../js/paint.js');
+  const pts = [];
+  line({ x: 0, y: 0 }, { x: 7, y: 3 }, (x, y) => pts.push([x, y]));
+  assert.deepEqual(pts[0], [0, 0]);
+  assert.deepEqual(pts.at(-1), [7, 3]);
+  for (let i = 1; i < pts.length; i++) {
+    assert.ok(Math.abs(pts[i][0] - pts[i - 1][0]) <= 1 && Math.abs(pts[i][1] - pts[i - 1][1]) <= 1, 'sousední body');
+  }
+  // 5 × 4: levá horní plocha barvy 8 je oddělená devítkami, úhlopříčně se nepřelévá
+  const W = 5, H = 4;
+  const bytes = Uint8Array.from([
+    8, 8, 9, 8, 8,
+    8, 8, 9, 8, 8,
+    8, 9, 8, 9, 9,
+    9, 8, 8, 8, 8,
+  ]);
+  const got = [...region(bytes, W, H, 0, 0)].sort((a, b) => a - b);
+  assert.deepEqual(got, [0, 1, 5, 6, 10]);
+  assert.equal(region(bytes, W, H, 4, 3).length, 5);   // spodní plocha: 16, 17, 18, 19 a 12
+});
