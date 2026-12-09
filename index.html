@@ -85,7 +85,7 @@
     </a>
     <div class="top-actions">
       <button class="btn ghost" id="new-btn" type="button" hidden>Nový</button>
-      <button class="btn ghost" id="open-btn" type="button" title="Otevřít uložený soubor .mapart.json">Otevřít<span class="long">soubor</span></button>
+      <button class="btn ghost" id="open-btn" type="button" aria-label="Otevřít soubor" title="Otevřít uložený soubor .mapart.json">Otevřít<span class="long">soubor</span></button>
       <button class="btn primary" id="download-top" type="button" title="Stáhnout soubor .mapart.json (Ctrl+S)" hidden>Stáhnout</button>
       <button class="icon-btn help-btn" id="help-btn" type="button" aria-label="Nápověda" title="Nápověda (?)">?</button>
       <button class="icon-btn" id="theme-toggle" type="button" aria-label="Přepnout světlý a tmavý vzhled"></button>
@@ -210,7 +210,7 @@
               <option value="stretch">Roztáhnout (zdeformuje)</option>
             </select>
           </label>
-          <label class="field">Přiblížení <output id="zoom-out-val"></output>
+          <label class="field" for="zoom">Přiblížení <output id="zoom-out-val" aria-hidden="true"></output>
             <input type="range" id="zoom" min="-300" max="400" step="1" value="0">
           </label>
           <div class="row buttons">
@@ -221,7 +221,7 @@
           <label class="check"><input type="checkbox" id="pixel-art"> Ostré pixely (pixel art, bez vyhlazení)</label>
           <label class="check" title="Jednobarevné pozadí kolem obrázku (třeba bílé) udělá průhledné"><input type="checkbox" id="cutout"> Odstranit pozadí obrázku</label>
           <div id="cutout-opts" hidden>
-            <label class="field">Citlivost <output data-for="cutoutTol"></output>
+            <label class="field" for="cutoutTol">Citlivost <output data-for="cutoutTol" aria-hidden="true"></output>
               <input type="range" id="cutoutTol" min="1" max="100" step="1" value="30"></label>
             <p class="hint" id="cutout-hint" aria-live="polite"></p>
           </div>
@@ -231,13 +231,13 @@
 
       <details open id="adjust-section">
         <summary>Barvy</summary>
-        <label class="field">Jas <output data-for="brightness"></output>
+        <label class="field" for="brightness">Jas <output data-for="brightness" aria-hidden="true"></output>
           <input type="range" id="brightness" min="-100" max="100" step="1" value="0"></label>
-        <label class="field">Kontrast <output data-for="contrast"></output>
+        <label class="field" for="contrast">Kontrast <output data-for="contrast" aria-hidden="true"></output>
           <input type="range" id="contrast" min="-100" max="100" step="1" value="0"></label>
-        <label class="field">Sytost <output data-for="saturation"></output>
+        <label class="field" for="saturation">Sytost <output data-for="saturation" aria-hidden="true"></output>
           <input type="range" id="saturation" min="-100" max="100" step="1" value="0"></label>
-        <label class="field">Ostrost <output data-for="sharpen"></output>
+        <label class="field" for="sharpen">Ostrost <output data-for="sharpen" aria-hidden="true"></output>
           <input type="range" id="sharpen" min="0" max="100" step="1" value="0"></label>
         <div class="row buttons">
           <button class="btn small" type="button" id="auto-adjust" title="Roztáhne tmavé a světlé tóny fotky, mdlé fotce přidá sytost a zmenšené ostrost">✨ Automaticky</button>
@@ -264,7 +264,7 @@
             <option value="none">Žádný, ploché barvy</option>
           </select>
         </label>
-        <label class="field" id="strength-field">Síla rozptylu <output data-for="strength"></output>
+        <label class="field" id="strength-field" for="strength">Síla rozptylu <output data-for="strength" aria-hidden="true"></output>
           <input type="range" id="strength" min="0" max="100" step="1" value="85"></label>
         <p class="hint">Rozptyl skládá chybějící odstíny z teček sousedních barev. Fotkám pomůže, kresbám spíš uškodí, u kresby nebo loga se proto po otevření vypne sám. Nápisy rozptyl nemají nikdy.</p>
         <p class="hint">Nejtmavší odstín z bloků postavit nejde, do mapy ho ale nástroj zapíše bez problému.</p>

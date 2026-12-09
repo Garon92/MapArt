@@ -194,8 +194,9 @@ async function loadSource(url, name, size) {
   let img = await decodeImage(url);
   let w = img.naturalWidth, h = img.naturalHeight;
   if (!w || !h) throw new Error('Obrázek je prázdný.');
-  if ((size ?? url.length * 0.75) > SAVED_SOURCE_LIMIT || Math.max(w, h) > 4096) {
-    // velkou fotku zmenšíme, mapy mají nejvýš 1024 bodů a projekt pak zůstane malý
+  if ((size ?? url.length * 0.75) > SAVED_SOURCE_LIMIT || Math.max(w, h) > 2048) {
+    // velkou fotku zmenšíme: mapy mají nejvýš 1024 bodů, 2048 stačí i na dvojnásobné přiblížení
+    // a stažený soubor (fotka je v něm kvůli dalším úpravám) se pak vejde i do zprávy na Discordu
     const k = Math.min(1, 2048 / Math.max(w, h));
     const tw = Math.max(1, Math.round(w * k)), th = Math.max(1, Math.round(h * k));
     const c = document.createElement('canvas');
@@ -1386,6 +1387,13 @@ document.addEventListener('keyup', (e) => {
 function setOutput(id, text) {
   const o = $(`output[data-for="${id}"]`);
   if (o) o.textContent = text;
+  $(`#${id}`)?.setAttribute('aria-valuetext', text);
+}
+
+/** Velikost písma u nápisu: číslo vedle posuvníku a totéž pro čtečku. */
+function showSize(range, t) {
+  range.closest('.field').querySelector('output').textContent = sizeLabel(t);
+  range.setAttribute('aria-valuetext', sizeLabel(t));
 }
 
 const signed = (v) => (v > 0 ? `+${v}` : String(v));
@@ -1393,6 +1401,7 @@ const signed = (v) => (v > 0 ? `+${v}` : String(v));
 function syncZoomControl() {
   $('#zoom').value = Math.round(Math.log2(state.zoom) * 100);
   $('#zoom-out-val').textContent = `${Math.round(state.zoom * 100)} %`;
+  $('#zoom').setAttribute('aria-valuetext', `${Math.round(state.zoom * 100)} %`);
 }
 
 /** Rozměry předlohy po otočení. */
@@ -1544,6 +1553,7 @@ $('#fit').addEventListener('change', (e) => { state.fit = e.target.value; reques
 $('#zoom').addEventListener('input', (e) => {
   state.zoom = 2 ** (Number(e.target.value) / 100);
   $('#zoom-out-val').textContent = `${Math.round(state.zoom * 100)} %`;
+  $('#zoom').setAttribute('aria-valuetext', `${Math.round(state.zoom * 100)} %`);
   requestRender();
   changed();
 });
@@ -1713,8 +1723,8 @@ function textCard(t, i) {
       <label class="field">Písmo
         <select data-k="font">${Object.entries(FONTS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select>
       </label>
-      <label class="field">Velikost <output></output>
-        <input type="range" data-k="size" min="${f.min}" max="${f.max}" step="1">
+      <label class="field">Velikost <output aria-hidden="true"></output>
+        <input type="range" data-k="size" min="${f.min}" max="${f.max}" step="1" aria-label="Velikost písma">
       </label>
     </div>
     <div class="row buttons">
@@ -1739,7 +1749,7 @@ function textCard(t, i) {
   $('[data-k="text"]', el).value = t.text;
   $('[data-k="font"]', el).value = t.font;
   $('[data-k="size"]', el).value = t.size;
-  $('.field output', el).textContent = sizeLabel(t);
+  showSize($('[data-k="size"]', el), t);
   $('[data-k="effect"]', el).value = t.effect;
   $('[data-pick="color"] .swatch', el).style.background = rgbCss(inMode(t.color));
   $('[data-pick="effectColor"] .swatch', el).style.background = rgbCss(inMode(t.effectColor));
@@ -1785,7 +1795,7 @@ $('#texts').addEventListener('input', (e) => {
   }
   if (k === 'size') {
     t.size = Number(e.target.value);
-    e.target.closest('.field').querySelector('output').textContent = sizeLabel(t);
+    showSize(e.target, t);
   }
   requestRender();
   changed();
@@ -1807,7 +1817,7 @@ $('#texts').addEventListener('change', (e) => {
     range.min = FONTS[t.font].min;
     range.max = FONTS[t.font].max;
     range.value = t.size;
-    range.closest('.field').querySelector('output').textContent = sizeLabel(t);
+    showSize(range, t);
   }
   if (k === 'effect') {
     t.effect = e.target.value;
