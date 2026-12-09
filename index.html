@@ -211,6 +211,12 @@
             <button class="btn small" type="button" id="center">Vycentrovat</button>
           </div>
           <label class="check"><input type="checkbox" id="pixel-art"> Ostré pixely (pixel art, bez vyhlazení)</label>
+          <label class="check" title="Jednobarevné pozadí kolem obrázku (třeba bílé) udělá průhledné"><input type="checkbox" id="cutout"> Odstranit pozadí obrázku</label>
+          <div id="cutout-opts" hidden>
+            <label class="field">Citlivost <output data-for="cutoutTol"></output>
+              <input type="range" id="cutoutTol" min="1" max="100" step="1" value="30"></label>
+            <p class="hint" id="cutout-hint" aria-live="polite"></p>
+          </div>
           <p class="hint">V náhledu obrázek posuneš tažením, přiblížíš Ctrl + kolečkem nebo sevřením prstů. Dvojklik vrátí výchozí výřez.</p>
         </div>
       </details>
@@ -382,6 +388,7 @@
       <ul class="help-tips">
         <li class="touch-only">Obrázek v náhledu posuneš tažením prstem a přiblížíš sevřením dvou prstů.</li>
         <li>Víc map znamená víc detailů, ale i víc rámečků na zdi. Na fotku stačí 2 × 2, na nápis jedna.</li>
+        <li>Obrázek z internetu s bílým pozadím? Zapni v části Obrázek „Odstranit pozadí“ a vyber si vlastní barvu pozadí, nebo nech průhledné.</li>
         <li>Rozptyl barev pomáhá fotkám. Kresbám, pixel artu a nápisům spíš škodí.</li>
         <li>Zmenšená fotka bývá rozmazaná, posuvník <em>Ostrost</em> jí vrátí detaily.</li>
         <li>Nápis přes fotku je čitelnější s obrysem nebo s podkladem.</li>

@@ -1,6 +1,6 @@
 // MapArt: obrázek na mapy do Minecraftu. Všechno běží v prohlížeči, obrázek nikam neodchází.
 import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, colorOfByte } from './palette.js';
-import { MAP, DITHERS, quantize, adjust, sharpen, nearestByte, bytesToRgba, paintText, colorCounts } from './convert.js';
+import { MAP, DITHERS, quantize, adjust, sharpen, cutBackground, nearestByte, bytesToRgba, paintText, colorCounts } from './convert.js';
 import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
 import { pixelTextMask } from './pixelfont.js';
 import { LAYER, encodeLayer, decodeLayer, line, region } from './paint.js';
@@ -27,6 +27,7 @@ function defaults() {
   return {
     columns: 1, rows: 1, background: -1, borderWidth: 0, borderColor: BLACK,
     fit: 'cover', zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, pixelArt: false,
+    cutout: false, cutoutTol: 30,
     brightness: 0, contrast: 0, saturation: 0, sharpen: 0,
     mode: 'all', dither: 'floyd', strength: 85, exclude: [],
     texts: [],
@@ -77,6 +78,8 @@ function sanitize(raw) {
     rotate: oneOf(raw.rotate, [0, 90, 180, 270], 0),
     flip: raw.flip === true,
     pixelArt: raw.pixelArt === true,
+    cutout: raw.cutout === true,
+    cutoutTol: int(raw.cutoutTol, 1, 100, 30),
     brightness: int(raw.brightness, -100, 100, 0),
     sharpen: int(raw.sharpen, 0, 100, 0),
     contrast: int(raw.contrast, -100, 100, 0),
@@ -229,6 +232,26 @@ const vctx = viewCanvas.getContext('2d');
 const wrap = $('#canvas-wrap');
 const fontsReady = new Set();
 
+/**
+ * Kopie zdroje s průhledným pozadím (nejvýš 2048 bodů, víc mapy nepotřebují).
+ * Pamatuje si poslední citlivost, ať se při kreslení a posouvání nepočítá znovu.
+ */
+function cutSource(s, tol) {
+  if (s.cut?.tol === tol) return s.cut;
+  const k = Math.min(1, 2048 / Math.max(s.w, s.h));
+  const w = Math.max(1, Math.round(s.w * k)), h = Math.max(1, Math.round(s.h * k));
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(pickLevel(s.mips, w, h), 0, 0, w, h);
+  const data = x.getImageData(0, 0, w, h);
+  const info = cutBackground(data.data, w, h, tol);
+  if (info.rgb) x.putImageData(data, 0, 0);
+  s.cut = { tol, info, mips: info.rgb ? buildMips(c) : s.mips };
+  return s.cut;
+}
+
 function drawSource(W, H, st, s) {
   const swap = st.rotate === 90 || st.rotate === 270;
   const iw = swap ? s.h : s.w, ih = swap ? s.w : s.h;
@@ -239,7 +262,8 @@ function drawSource(W, H, st, s) {
     sx = sy = st.fit === 'contain' ? Math.min(W / iw, H / ih) : Math.max(W / iw, H / ih);
   }
   sx *= st.zoom; sy *= st.zoom;
-  const level = st.pixelArt ? s.mips[0] : pickLevel(s.mips, s.w * (swap ? sy : sx), s.h * (swap ? sx : sy));
+  const mips = st.cutout ? cutSource(s, st.cutoutTol).mips : s.mips;
+  const level = st.pixelArt ? mips[0] : pickLevel(mips, s.w * (swap ? sy : sx), s.h * (swap ? sx : sy));
   wctx.save();
   wctx.imageSmoothingEnabled = !st.pixelArt;
   wctx.imageSmoothingQuality = 'high';
@@ -401,6 +425,7 @@ function compose() {
     }
   }
   result = { W, H, bytes, rgba: bytesToRgba(bytes), orig: base.orig, boxes: base.boxes, counts: colorCounts(bytes) };
+  syncCutoutHint();
   drawView();
   updateInfo();
   updateSizeHint();
@@ -1312,12 +1337,19 @@ function bestGrid(ratio, around) {
 
 let suggestion = null;
 
+/** Jak rámečky visí: vedle sebe, pod sebou, nebo v řadách. */
+function frameLayout(c, r) {
+  if (r === 1) return 'vedle sebe';
+  if (c === 1) return 'pod sebou';
+  return `${r <= 4 ? 've' : 'v'} ${r} řadách po ${c}`; // ve dvou, ve třech, ve čtyřech, v pěti…
+}
+
 function updateSizeHint() {
   const n = state.columns * state.rows;
   const W = state.columns * MAP, H = state.rows * MAP;
   $('#size-hint').textContent = n === 1
     ? `Jedna mapa, ${W} × ${H} bodů. Na zdi zabere jeden rámeček.`
-    : `${n} ${plural(n, 'mapa', 'mapy', 'map')}, ${W} × ${H} bodů. Na zdi zaberou ${state.columns} × ${state.rows} rámečků.`;
+    : `${n} ${plural(n, 'mapa', 'mapy', 'map')}, ${W} × ${H} bodů. Na zdi zaberou ${n} ${plural(n, 'rámeček', 'rámečky', 'rámečků')} ${frameLayout(state.columns, state.rows)}.`;
   const shape = sourceShape();
   suggestion = null;
   let text = '';
@@ -1354,6 +1386,10 @@ function syncPanel() {
   $('#fit').value = state.fit;
   syncZoomControl();
   $('#pixel-art').checked = state.pixelArt;
+  $('#cutout').checked = state.cutout;
+  $('#cutout-opts').hidden = !state.cutout;
+  $('#cutoutTol').value = state.cutoutTol;
+  setOutput('cutoutTol', String(state.cutoutTol));
   $('#flip').setAttribute('aria-pressed', String(state.flip));
   for (const id of ['brightness', 'contrast', 'saturation']) {
     $(`#${id}`).value = state[id];
@@ -1445,8 +1481,31 @@ $('#center').addEventListener('click', () => {
   changed();
 });
 $('#pixel-art').addEventListener('change', (e) => { state.pixelArt = e.target.checked; requestRender(); changed(); });
+$('#cutout').addEventListener('change', (e) => {
+  state.cutout = e.target.checked;
+  $('#cutout-opts').hidden = !state.cutout;
+  requestRender();
+  changed();
+});
 
-const SLIDER_DEFAULTS = { brightness: 0, contrast: 0, saturation: 0, sharpen: 0, strength: 85 };
+/** Co odstranění pozadí udělalo: barva z okraje, nebo proč nejde. */
+function syncCutoutHint() {
+  const hint = $('#cutout-hint');
+  const info = state.cutout && source?.cut?.tol === state.cutoutTol ? source.cut.info : null;
+  if (!info) { hint.textContent = ''; return; }
+  if (info.skip === 'transparent') { hint.textContent = 'Obrázek už průhledné pozadí má.'; return; }
+  if (info.skip === 'busy') {
+    hint.textContent = 'Okraj obrázku není jednobarevný, pozadí nejde poznat. Funguje na obrázky s pozadím v jedné barvě, třeba bílém.';
+    return;
+  }
+  const sw = document.createElement('span');
+  sw.className = 'swatch inline';
+  sw.style.background = `rgb(${info.rgb.join(' ')})`;
+  hint.replaceChildren('Barva pozadí z okraje obrázku: ', sw, '. Uzavřená místa uvnitř zůstanou. Když zmizí i kus obrázku, sniž citlivost.');
+}
+
+const SLIDER_DEFAULTS = { brightness: 0, contrast: 0, saturation: 0, sharpen: 0, strength: 85, cutoutTol: 30 };
+const sliderText = (id, v) => (id === 'strength' || id === 'sharpen' ? `${v} %` : id === 'cutoutTol' ? String(v) : signed(v));
 
 /**
  * Automatické doladění fotky: tmavé a světlé tóny roztáhne na celý rozsah (2. a 98. percentil jasu),
@@ -1508,7 +1567,7 @@ for (const id of Object.keys(SLIDER_DEFAULTS)) {
   const input = $(`#${id}`);
   input.addEventListener('input', (e) => {
     state[id] = Number(e.target.value);
-    setOutput(id, id === 'strength' || id === 'sharpen' ? `${state[id]} %` : signed(state[id]));
+    setOutput(id, sliderText(id, state[id]));
     requestRender();
     changed();
   });
@@ -1549,6 +1608,7 @@ function newText() {
     effect: 'outline',
     effectColor: BLACK,
     effectSize: 1,
+    align: 'center',
   };
 }
 
@@ -2153,7 +2213,7 @@ async function openImage(file) {
   const url = svg ? await svgDataUrl(file) : await readDataUrl(file);
   const prev = stash();
   await setSource(url, file.name, svg ? url.length : file.size);
-  Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, paint: [] });
+  Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, cutout: false, paint: [] });
   decodePaint([]);
   const small = Math.max(source.w, source.h) <= 160;
   state.pixelArt = small;

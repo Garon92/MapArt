@@ -298,6 +298,43 @@ test('podklad pod nápisem: obdélník s okrajem a seříznutými rohy, písmena
   assert.equal(plate, 6 * 5 - 4 - 2);                   // 6 × 5 bodů bez rohů a bez písmen
 });
 
+test('odstranění pozadí: bílé pozadí pryč i se šumem, uzavřené bílé místo uvnitř zůstane', async () => {
+  const { cutBackground } = await import('../js/convert.js');
+  const W = 20, H = 20;
+  const make = (fill) => {
+    const rgba = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const [r, g, b, a] = fill(x, y);
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = a;
+    }
+    return rgba;
+  };
+  // červený čtverec 10 × 10 s bílým okénkem 4 × 4 uprostřed, okolo bílá se šumem jako z JPEG
+  const ring = (x, y) => x >= 5 && x <= 14 && y >= 5 && y <= 14 && !(x >= 8 && x <= 11 && y >= 8 && y <= 11);
+  const rgba = make((x, y) => {
+    const n = (x * 7 + y * 13) % 6;
+    return ring(x, y) ? [200, 20, 20, 255] : [255 - n, 255 - n, 255 - n, 255];
+  });
+  const info = cutBackground(rgba, W, H, 30);
+  assert.ok(info.rgb.every((v) => v >= 249));             // poznal bílou
+  const alpha = (x, y) => rgba[(y * W + x) * 4 + 3];
+  assert.equal(alpha(0, 0), 0);
+  assert.equal(alpha(2, 10), 0);
+  assert.equal(alpha(10, 10), 255);                        // okénko uvnitř zůstalo
+  assert.equal(alpha(5, 5), 255);                          // červená zůstala
+  assert.equal(info.removed, W * H - 100);
+
+  // pestrý okraj: pozadí nejde poznat a obrázek zůstane, jak byl
+  const busy = make((x, y) => [(x * 53 + y * 101) % 256, (x * 197 + y * 29) % 256, (x * 11 + y * 223) % 256, 255]);
+  const copy = busy.slice();
+  assert.equal(cutBackground(busy, W, H, 30).skip, 'busy');
+  assert.deepEqual(busy, copy);
+  // už průhledné pozadí
+  const clear = make((x, y) => (ring(x, y) ? [200, 20, 20, 255] : [0, 0, 0, 0]));
+  assert.equal(cutBackground(clear, W, H, 30).skip, 'transparent');
+});
+
 test('zarovnání řádků pixelového písma: vlevo začínají, vpravo končí na stejném sloupci', async () => {
   const { pixelTextMask } = await import('../js/pixelfont.js');
   const edges = (m) => {

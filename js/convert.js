@@ -145,6 +145,88 @@ export function sharpen(rgba, width, height, amount) {
   return rgba;
 }
 
+/**
+ * Zprůhlední jednobarevné pozadí kolem obrázku (na místě). Barvu pozadí vezme z okraje obrázku
+ * a od okrajů vyplní všechno souvislé, co se od ní liší nejvýš o `tolerance` v každé složce RGB.
+ * Uzavřená místa uvnitř (třeba bělmo očí) zůstanou. Bodům na hraně se ubere průhlednost podle
+ * podobnosti s pozadím a odečte se z nich jeho barva, ať kolem obrázku nezůstane světlý lem.
+ * @returns {{ rgb: number[], removed: number } | { skip: 'transparent' | 'busy' }}
+ */
+export function cutBackground(rgba, width, height, tolerance) {
+  // 1) nejčastější barva okraje (po skupinách 16 × 16 × 16 odstínů, sečtených i se sousedními)
+  const border = [];
+  for (let x = 0; x < width; x++) { border.push(x); if (height > 1) border.push((height - 1) * width + x); }
+  for (let y = 1; y < height - 1; y++) { border.push(y * width); if (width > 1) border.push(y * width + width - 1); }
+  const groups = new Map();
+  let opaque = 0;
+  for (const p of border) {
+    const i = p * 4;
+    if (rgba[i + 3] < 128) continue;
+    opaque++;
+    const key = ((rgba[i] >> 4) << 8) | ((rgba[i + 1] >> 4) << 4) | (rgba[i + 2] >> 4);
+    groups.set(key, (groups.get(key) ?? 0) + 1);
+  }
+  if (opaque < border.length / 2) return { skip: 'transparent' };
+  const near = (key, fn) => {
+    const r = key >> 8, g = (key >> 4) & 15, b = key & 15;
+    for (let dr = -1; dr <= 1; dr++) for (let dg = -1; dg <= 1; dg++) for (let db = -1; db <= 1; db++) {
+      const rr = r + dr, gg = g + dg, bb = b + db;
+      if (rr >= 0 && rr < 16 && gg >= 0 && gg < 16 && bb >= 0 && bb < 16) fn((rr << 8) | (gg << 4) | bb);
+    }
+  };
+  let best = -1, bestN = 0;
+  for (const key of groups.keys()) {
+    let n = 0;
+    near(key, (k) => { n += groups.get(k) ?? 0; });
+    if (n > bestN) { best = key; bestN = n; }
+  }
+  if (bestN < opaque * 0.4) return { skip: 'busy' }; // okraj je pestrý, jednobarevné pozadí tam není
+  const inBest = new Set();
+  near(best, (k) => inBest.add(k));
+  let sr = 0, sg = 0, sb = 0, sn = 0;
+  for (const p of border) {
+    const i = p * 4;
+    if (rgba[i + 3] < 128) continue;
+    if (!inBest.has(((rgba[i] >> 4) << 8) | ((rgba[i + 1] >> 4) << 4) | (rgba[i + 2] >> 4))) continue;
+    sr += rgba[i]; sg += rgba[i + 1]; sb += rgba[i + 2]; sn++;
+  }
+  const br = Math.round(sr / sn), bgc = Math.round(sg / sn), bb = Math.round(sb / sn);
+
+  // 2) výplň od okrajů
+  const t = Math.max(1, tolerance);
+  const dist = (i) => Math.max(Math.abs(rgba[i] - br), Math.abs(rgba[i + 1] - bgc), Math.abs(rgba[i + 2] - bb));
+  const isBg = (p) => rgba[p * 4 + 3] < 128 || dist(p * 4) <= t;
+  const mark = new Uint8Array(width * height);
+  const stack = new Int32Array(width * height);
+  let top = 0;
+  for (const p of border) if (!mark[p] && isBg(p)) { mark[p] = 1; stack[top++] = p; }
+  while (top) {
+    const p = stack[--top];
+    const x = p % width;
+    if (x > 0 && !mark[p - 1] && isBg(p - 1)) { mark[p - 1] = 1; stack[top++] = p - 1; }
+    if (x < width - 1 && !mark[p + 1] && isBg(p + 1)) { mark[p + 1] = 1; stack[top++] = p + 1; }
+    if (p >= width && !mark[p - width] && isBg(p - width)) { mark[p - width] = 1; stack[top++] = p - width; }
+    if (p + width < mark.length && !mark[p + width] && isBg(p + width)) { mark[p + width] = 1; stack[top++] = p + width; }
+  }
+
+  // 3) pozadí pryč, hrana změkčit
+  let removed = 0;
+  for (let p = 0; p < mark.length; p++) {
+    const i = p * 4;
+    if (mark[p]) { rgba[i + 3] = 0; removed++; continue; }
+    const x = p % width;
+    const edge = (x > 0 && mark[p - 1]) || (x < width - 1 && mark[p + 1]) || (p >= width && mark[p - width]) || (p + width < mark.length && mark[p + width]);
+    if (!edge) continue;
+    const a = Math.min(1, (dist(i) - t) / t);
+    if (a >= 1) continue;
+    rgba[i] = clamp(br + (rgba[i] - br) / a);
+    rgba[i + 1] = clamp(bgc + (rgba[i + 1] - bgc) / a);
+    rgba[i + 2] = clamp(bb + (rgba[i + 2] - bb) / a);
+    rgba[i + 3] = Math.round(rgba[i + 3] * a);
+  }
+  return { rgb: [br, bgc, bb], removed };
+}
+
 // ---------- převod na bajty mapy ----------
 /** Rozptyl chyby: komu se pošle kolik chyby (dx, dy, váha / div). */
 export const KERNELS = {
