@@ -1685,6 +1685,37 @@ function pickColor(title, current, onPick, { transparent = false } = {}) {
   (grid.querySelector('.on') ?? grid.firstElementChild)?.focus();
 }
 
+// šipky v mřížce barev: vlevo a vpravo o políčko, nahoru a dolů na nejbližší políčko v sousední řadě
+$('#picker-grid').addEventListener('keydown', (e) => {
+  const dir = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2, Home: -3, End: 3 }[e.key];
+  if (!dir) return;
+  const items = [...e.currentTarget.children];
+  const i = items.indexOf(document.activeElement);
+  if (i < 0) return;
+  e.preventDefault();
+  let next;
+  if (dir === -1 || dir === 1) next = items[i + dir];
+  else if (dir === -3 || dir === 3) next = dir < 0 ? items[0] : items[items.length - 1];
+  else {
+    const cur = items[i].getBoundingClientRect();
+    const cx = cur.left + cur.width / 2;
+    const rows = items.filter((b) => {
+      const r = b.getBoundingClientRect();
+      return dir > 0 ? r.top > cur.top + cur.height / 2 : r.bottom < cur.bottom - cur.height / 2;
+    });
+    if (rows.length) {
+      const tops = rows.map((b) => b.getBoundingClientRect().top);
+      const rowTop = dir > 0 ? Math.min(...tops) : Math.max(...tops);
+      const mid = (b) => { const r = b.getBoundingClientRect(); return r.left + r.width / 2; };
+      next = rows
+        .filter((b) => Math.abs(b.getBoundingClientRect().top - rowTop) < 2)
+        .sort((a, b) => Math.abs(mid(a) - cx) - Math.abs(mid(b) - cx))[0];
+    }
+  }
+  next?.focus();
+  next?.scrollIntoView({ block: 'nearest' });
+});
+
 // ---------- předmět ve hře ----------
 function loreLines() {
   return state.item.lore.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 6).map((l) => l.slice(0, 60));
@@ -2013,10 +2044,32 @@ async function openProject(file) {
   toast(`Otevřeno: ${parsed.title || file.name}`, undoAction(prev));
 }
 
+/**
+ * SVG bez pevné velikosti prohlížeč vykreslí jen 300 × 150 bodů. Dostane velikost podle viewBoxu
+ * (delší strana 2048), takže zůstane ostré i na víc mapách.
+ */
+async function svgDataUrl(file) {
+  const doc = new DOMParser().parseFromString(await file.text(), 'image/svg+xml');
+  const svg = doc.documentElement;
+  if (svg.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) throw new Error('Soubor SVG je poškozený, nejde přečíst.');
+  const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+  const abs = (v) => (v && !/%/.test(v) ? parseFloat(v) : NaN);
+  let w = abs(svg.getAttribute('width')), h = abs(svg.getAttribute('height'));
+  if (!(w > 0 && h > 0)) {
+    if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) { w = vb[2]; h = vb[3]; } else { w = 300; h = 150; }
+  }
+  if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  const k = 2048 / Math.max(w, h);
+  svg.setAttribute('width', String(Math.max(1, Math.round(w * k))));
+  svg.setAttribute('height', String(Math.max(1, Math.round(h * k))));
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
+}
+
 async function openImage(file) {
-  const url = await readDataUrl(file);
+  const svg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+  const url = svg ? await svgDataUrl(file) : await readDataUrl(file);
   const prev = stash();
-  await setSource(url, file.name, file.size);
+  await setSource(url, file.name, svg ? url.length : file.size);
   Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, paint: [] });
   decodePaint([]);
   const small = Math.max(source.w, source.h) <= 160;
@@ -2035,11 +2088,17 @@ async function openImage(file) {
 async function openFile(file) {
   if (!file) return;
   opened = true;
+  const heic = /\.(heic|heif)$/i.test(file.name) || /hei[cf]/i.test(file.type);
   try {
     if (/\.json$/i.test(file.name) || file.type === 'application/json') await openProject(file);
-    else await openImage(file);
+    else if (file.type && !file.type.startsWith('image/') && !heic) {
+      throw new Error('Tohle není obrázek. MapArt otevře obrázek (PNG, JPG, GIF, WebP, SVG) nebo uložený soubor .mapart.json.');
+    } else await openImage(file);
   } catch (err) {
-    toast(err.message || 'Soubor nejde otevřít.', { error: true });
+    const msg = heic
+      ? 'Fotku ve formátu HEIC z iPhonu tenhle prohlížeč neumí otevřít. Ulož ji jako JPG, nebo ji vyber přímo v iPhonu, ten ji převede sám.'
+      : err.message || 'Soubor nejde otevřít.';
+    toast(msg, { error: true });
   }
 }
 
