@@ -1744,6 +1744,7 @@ function textCard(t, i) {
     <div class="row buttons">
       <button type="button" class="btn small" data-act="hcenter">↔ Na střed</button>
       <button type="button" class="btn small" data-act="vcenter">↕ Na střed</button>
+      <button type="button" class="btn small" data-act="copy" title="Další nápis se stejným písmem, barvou a okrajem">Kopie</button>
       <button type="button" class="btn small danger" data-act="remove">Smazat</button>
     </div>`;
   $('[data-k="text"]', el).value = t.text;
@@ -1856,6 +1857,19 @@ $('#texts').addEventListener('click', (e) => {
     t[act === 'hcenter' ? 'x' : 'y'] = 0.5;
     requestRender();
     changed();
+  } else if (act === 'copy') {
+    // kopie pod původní nápis (o jeho výšku), když dole není místo, tak nad něj
+    const box = result?.boxes?.[i];
+    const dy = box ? (box.y1 - box.y0 + 4) / result.H : 0.12;
+    const y = t.y + dy <= 0.95 ? t.y + dy : Math.max(0.05, t.y - dy);
+    state.texts.splice(i + 1, 0, { ...t, y });
+    selected = i + 1;
+    renderTextCards();
+    requestRender();
+    changed();
+    const area = $(`.text-card[data-i="${selected}"] textarea`);
+    area?.focus();
+    area?.select();
   } else if (act === 'remove') {
     state.texts.splice(i, 1);
     selected = -1;
