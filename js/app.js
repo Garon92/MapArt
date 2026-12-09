@@ -121,12 +121,14 @@ function sanitizeText(t) {
   };
 }
 
-/** Barva upravená na povolené odstíny podle zvolené palety. */
-function inMode(byte) {
+/** Barva upravená na povolené odstíny podle palety. */
+function inModeOf(mode, byte) {
   const c = colorOfByte(byte);
   if (!c) return byte;
-  return PALETTE_MODES[state.mode].shades.includes(c.shade) ? byte : nearestByte(state.mode, ...c.rgb);
+  return PALETTE_MODES[mode].shades.includes(c.shade) ? byte : nearestByte(mode, ...c.rgb);
 }
+
+const inMode = (byte) => inModeOf(state.mode, byte);
 
 const rgbCss = (byte) => {
   const c = colorOfByte(byte);
@@ -222,24 +224,23 @@ const vctx = viewCanvas.getContext('2d');
 const wrap = $('#canvas-wrap');
 const fontsReady = new Set();
 
-function drawSource(W, H) {
-  const s = source;
-  const swap = state.rotate === 90 || state.rotate === 270;
+function drawSource(W, H, st, s) {
+  const swap = st.rotate === 90 || st.rotate === 270;
   const iw = swap ? s.h : s.w, ih = swap ? s.w : s.h;
   let sx, sy;
-  if (state.fit === 'stretch') {
+  if (st.fit === 'stretch') {
     sx = W / iw; sy = H / ih;
   } else {
-    sx = sy = state.fit === 'contain' ? Math.min(W / iw, H / ih) : Math.max(W / iw, H / ih);
+    sx = sy = st.fit === 'contain' ? Math.min(W / iw, H / ih) : Math.max(W / iw, H / ih);
   }
-  sx *= state.zoom; sy *= state.zoom;
-  const level = state.pixelArt ? s.mips[0] : pickLevel(s.mips, s.w * (swap ? sy : sx), s.h * (swap ? sx : sy));
+  sx *= st.zoom; sy *= st.zoom;
+  const level = st.pixelArt ? s.mips[0] : pickLevel(s.mips, s.w * (swap ? sy : sx), s.h * (swap ? sx : sy));
   wctx.save();
-  wctx.imageSmoothingEnabled = !state.pixelArt;
+  wctx.imageSmoothingEnabled = !st.pixelArt;
   wctx.imageSmoothingQuality = 'high';
-  wctx.translate(W / 2 + state.offsetX * W, H / 2 + state.offsetY * H);
-  wctx.scale(state.flip ? -sx : sx, sy);
-  wctx.rotate((state.rotate * Math.PI) / 180);
+  wctx.translate(W / 2 + st.offsetX * W, H / 2 + st.offsetY * H);
+  wctx.scale(st.flip ? -sx : sx, sy);
+  wctx.rotate((st.rotate * Math.PI) / 180);
   wctx.drawImage(level, -s.w / 2, -s.h / 2, s.w, s.h);
   wctx.restore();
 }
@@ -307,10 +308,62 @@ function baseKey() {
   return `${source?.id ?? 0}|${fontsVersion}|${JSON.stringify(rest)}`;
 }
 
+// Převod barev je nejpomalejší krok. U velkých obrázků běží ve vlastním vlákně, ať se stránka nesekne,
+// a vždy se počítá jen nejnovější stav (mezistavy při tažení posuvníku se přeskočí).
+const ASYNC_FROM = 4 * MAP * MAP; // od 4 map
+let worker = null;
+try {
+  worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  worker.onerror = () => { worker = null; job = null; render(); };
+  worker.onmessage = (e) => finishJob(e.data);
+} catch {
+  worker = null;
+}
+let job = null;      // { id, key, st, prep }
+let jobSeq = 0;
+let busyTimer = 0;
+const waiters = [];
+
 function render() {
   const key = baseKey();
-  if (!base || base.key !== key) base = computeBase(key);
+  if (base && base.key === key) { compose(); return; }
+  const W = state.columns * MAP, H = state.rows * MAP;
+  if (!worker || W * H < ASYNC_FROM) {
+    job = null;
+    clearTimeout(busyTimer);
+    $('#viewer').classList.remove('busy');
+    base = { key, ...computeBase(state, source) };
+    compose();
+    return;
+  }
+  if (job) return; // až doběhne, spočítá se nejnovější stav
+  const st = structuredClone(state);
+  const prep = prepareBase(st, source);
+  job = { id: ++jobSeq, key, st, prep };
+  const rgba = prep.rgba.slice();
+  worker.postMessage({ id: job.id, rgba, W, H, opts: quantizeOpts(st) }, [rgba.buffer]);
+  clearTimeout(busyTimer);
+  busyTimer = setTimeout(() => $('#viewer').classList.add('busy'), 150);
+}
+
+function finishJob({ id, bytes }) {
+  if (!job || id !== job.id) return;
+  const j = job;
+  job = null;
+  clearTimeout(busyTimer);
+  $('#viewer').classList.remove('busy');
+  base = { key: j.key, ...finishBase(j.st, j.prep, bytes) };
   compose();
+  if (base.key !== baseKey()) render();
+}
+
+/** Počká, až náhled odpovídá aktuálnímu stavu (před stažením). */
+function fresh() {
+  if (!job && result && base && base.key === baseKey()) return Promise.resolve();
+  return new Promise((resolve) => {
+    waiters.push(resolve);
+    render();
+  });
 }
 
 const modeMaps = new Map();
@@ -343,16 +396,20 @@ function compose() {
   updateInfo();
   updateSizeHint();
   updateColorList();
+  if (!job && base.key === baseKey()) waiters.splice(0).forEach((resolve) => resolve());
 }
 
-function computeBase(key) {
-  const W = state.columns * MAP, H = state.rows * MAP;
+const quantizeOpts = (st) => ({ mode: st.mode, dither: st.dither, strength: st.strength / 100, exclude: st.exclude });
+
+/** Obrázek do pracovního plátna, smíchání s pozadím a úpravy barev (rychlé, potřebuje plátno). */
+function prepareBase(st, src) {
+  const W = st.columns * MAP, H = st.rows * MAP;
   if (work.width !== W || work.height !== H) { work.width = W; work.height = H; }
   wctx.setTransform(1, 0, 0, 1, 0, 0);
   wctx.clearRect(0, 0, W, H);
-  if (source) drawSource(W, H);
+  if (src) drawSource(W, H, st, src);
   const rgba = wctx.getImageData(0, 0, W, H).data;
-  const bg = state.background >= 0 ? inMode(state.background) : -1;
+  const bg = st.background >= 0 ? inModeOf(st.mode, st.background) : -1;
   const bgRgb = bg >= 0 ? colorOfByte(bg).rgb : null;
   if (bgRgb) {
     // poloprůhledné okraje obrázku smíchat s pozadím, ať kolem nich není lem
@@ -366,8 +423,12 @@ function computeBase(key) {
       rgba[i + 3] = 255;
     }
   }
-  adjust(rgba, state);
-  const bytes = quantize(rgba, W, H, { mode: state.mode, dither: state.dither, strength: state.strength / 100, exclude: state.exclude });
+  adjust(rgba, st);
+  return { W, H, rgba, bg, bgRgb };
+}
+
+/** Po převodu barev: pozadí, ohraničení a nápisy. */
+function finishBase(st, { W, H, rgba, bg, bgRgb }, bytes) {
   const orig = rgba;
   for (let i = 0; i < bytes.length; i++) {
     if (orig[i * 4 + 3] >= 128) { orig[i * 4 + 3] = 255; continue; }
@@ -378,10 +439,10 @@ function computeBase(key) {
       orig[i * 4 + 3] = 0;
     }
   }
-  if (state.borderWidth > 0) {
-    const b = inMode(state.borderColor);
+  if (st.borderWidth > 0) {
+    const b = inModeOf(st.mode, st.borderColor);
     const [r, g, bl] = colorOfByte(b).rgb;
-    const w = state.borderWidth;
+    const w = st.borderWidth;
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
         if (x >= w && y >= w && x < W - w && y < H - w) { x = W - w - 1; continue; }
@@ -392,12 +453,12 @@ function computeBase(key) {
     }
   }
   const boxes = [];
-  for (const t of state.texts) {
+  for (const t of st.texts) {
     const m = textMask(t, W, H);
     boxes.push(m?.box ?? null);
     if (!m) continue;
     const layer = new Uint8Array(W * H);
-    paintText(layer, W, H, m.mask, inMode(t.color), t.effect, inMode(t.effectColor), t.effectSize);
+    paintText(layer, W, H, m.mask, inModeOf(st.mode, t.color), t.effect, inModeOf(st.mode, t.effectColor), t.effectSize);
     for (let i = 0; i < layer.length; i++) {
       const v = layer[i];
       if (!v) continue;
@@ -406,7 +467,13 @@ function computeBase(key) {
       orig[i * 4] = r; orig[i * 4 + 1] = g; orig[i * 4 + 2] = b; orig[i * 4 + 3] = 255;
     }
   }
-  return { key, W, H, bytes, orig, boxes };
+  return { W, H, bytes, orig, boxes };
+}
+
+/** Celý základ najednou, bez vlákna (malé obrázky, náhledy šablon). */
+function computeBase(st, src) {
+  const prep = prepareBase(st, src);
+  return finishBase(st, prep, quantize(prep.rgba, prep.W, prep.H, quantizeOpts(st)));
 }
 
 // ---------- ruční úpravy bodů ----------
@@ -1572,8 +1639,9 @@ function baseName() {
   return slug(state.item.name || (source?.name ?? '').replace(/\.[a-z0-9]+$/i, '') || 'mapart');
 }
 
-function exportFile() {
+async function exportFile() {
   if (!result) return;
+  await fresh();
   commit();
   const file = buildFile({
     title: state.item.name.trim() || source?.name || 'MapArt',
@@ -1592,8 +1660,9 @@ function exportFile() {
 $('#export').addEventListener('click', exportFile);
 $('#download-top').addEventListener('click', exportFile);
 
-$('#export-png').addEventListener('click', () => {
+$('#export-png').addEventListener('click', async () => {
   if (!result) return;
+  await fresh();
   const { W, H } = result;
   const k = Math.max(1, Math.floor(2048 / Math.max(W, H)));
   const src = document.createElement('canvas');
@@ -1730,21 +1799,90 @@ document.addEventListener('paste', (e) => {
   openFile(new File([blob], `vlozeny-obrazek.${(blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: blob.type }));
 });
 
-$('#blank-btn').addEventListener('click', () => {
+// ---------- šablony ----------
+// Barvy jsou bajty mapy (id × 4 + odstín, viz js/palette.js).
+const C = { snow: 34, black: 118, sand: 10, quartz: 58, pink: 82, red: 114, gold: 122, leaves: 28, brown: 106, blue: 102, sky: 70, purple: 98 };
+const T = (text, y, size, color, more = {}) => ({ text, y, size, color, effect: 'none', ...more });
+const TEMPLATES = [
+  {
+    id: 'birthday', name: 'Přání',
+    make: () => ({
+      background: C.quartz, borderWidth: 3, borderColor: C.pink,
+      texts: [T('♥', 0.2, 2, C.red), T('Všechno\nnejlepší!', 0.48, 2, C.red), T('Jméno', 0.8, 2, C.black)],
+    }),
+  },
+  {
+    id: 'xmas', name: 'Vánoce',
+    make: () => ({
+      background: C.leaves, borderWidth: 3, borderColor: C.gold,
+      texts: [T('★ ★ ★', 0.18, 2, C.gold), T('Veselé\nVánoce', 0.5, 2, C.snow, { effect: 'shadow', effectColor: C.black }), T('Jméno', 0.83, 2, C.gold)],
+    }),
+  },
+  {
+    id: 'diploma', name: 'Diplom',
+    make: () => ({
+      background: C.sand, borderWidth: 2, borderColor: C.brown,
+      texts: [T('DIPLOM', 0.17, 2, C.red), T('pro', 0.36, 1, C.black), T('Jméno', 0.52, 2, C.black), T('za skvělou\nstavbu', 0.78, 1, C.brown)],
+    }),
+  },
+  {
+    id: 'name', name: 'Jmenovka',
+    make: () => ({
+      columns: 2, background: C.blue, borderWidth: 2, borderColor: C.snow,
+      texts: [T('Jméno', 0.5, 6, C.snow, { effect: 'outline', effectColor: C.black })],
+    }),
+  },
+  {
+    id: 'blank', name: 'Prázdná mapa',
+    make: () => ({ background: PAPER, texts: [T('Ahoj!', 0.5, 3, C.black)] }),
+  },
+];
+
+const templateState = (tpl) => sanitize({ ...defaults(), ...tpl.make() });
+
+function renderTemplates() {
+  const box = $('#templates');
+  if (box.childElementCount) return;
+  for (const tpl of TEMPLATES) {
+    const st = templateState(tpl);
+    const { W, H, bytes } = computeBase(st, null);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = W > H ? 'template wide' : 'template';
+    b.dataset.template = tpl.id;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    c.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), W, H), 0, 0);
+    const label = document.createElement('span');
+    label.textContent = tpl.name;
+    b.append(c, label);
+    b.addEventListener('click', () => startTemplate(tpl));
+    box.append(b);
+  }
+}
+
+function startTemplate(tpl) {
   opened = true;
-  setState(defaults());
+  const prev = stash();
+  setState(templateState(tpl));
   source = null;
   store.del('source');
-  state.background = PAPER;
-  state.texts = [{ ...newText(), text: 'Ahoj!', y: 0.5, size: 3, color: BLACK, effect: 'none' }];
-  selected = 0;
+  selected = state.texts.findIndex((t) => t.text === 'Jméno');
   autoView = true;
   showEditor();
   syncPanel();
   render();
   resetHistory();
   store.set('state', state);
-});
+  toast(`Šablona ${tpl.name}: texty přepíšeš v části Nápisy, obrázek přidáš v části Obrázek.`, undoAction(prev));
+  if (selected >= 0 && matchMedia('(min-width: 901px)').matches) {
+    // jméno je to první, co se v šabloně mění
+    const area = $(`.text-card[data-i="${selected}"] textarea`);
+    area?.focus({ preventScroll: true });
+    area?.select();
+    area?.closest('.text-card')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+}
 
 $('#new-btn').addEventListener('click', () => {
   const prev = stash();
@@ -1768,6 +1906,7 @@ function showEditor() {
 }
 
 function showStart() {
+  renderTemplates();
   $('#drop').hidden = false;
   $('#viewer').hidden = true;
   $('#panel').hidden = true;

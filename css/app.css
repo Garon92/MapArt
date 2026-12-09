@@ -93,11 +93,22 @@ button { cursor: pointer; }
 /* Úvod */
 .drop { display: grid; place-items: center; min-height: calc(100vh - var(--header) - 80px); border: 2px dashed var(--line-strong); border-radius: 22px; background: var(--card); text-align: center; padding: 28px; transition: border-color .15s, background .15s; }
 .drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
-.drop-inner { max-width: 520px; }
 .drop-inner img { image-rendering: pixelated; }
 .drop-inner p { color: var(--muted); margin: 8px 0; }
 .drop-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin: 18px 0 10px; }
 .small { font-size: 13px; }
+.drop-inner { max-width: 640px; }
+.templates-title { margin: 26px 0 10px; font-size: 15px; font-weight: 750; color: var(--muted); }
+.templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); grid-auto-flow: dense; gap: 10px; }
+.template.wide { grid-column: span 2; }
+.template { display: grid; justify-items: center; gap: 6px; padding: 8px 8px 7px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-weight: 650; font-size: 13px; transition: border-color .15s, transform .15s; }
+.template:hover { border-color: var(--accent); transform: translateY(-2px); }
+.template canvas { width: 100%; height: auto; image-rendering: pixelated; border-radius: 3px; box-shadow: 0 1px 3px rgb(0 0 0 / .2); }
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 24px 0 6px; padding: 0; list-style: none; counter-reset: step; text-align: left; }
+.steps li { position: relative; padding: 10px 12px 10px 40px; border-radius: 12px; background: var(--paper); font-size: 13px; color: var(--muted); counter-increment: step; }
+.steps li::before { content: counter(step); position: absolute; left: 11px; top: 10px; display: grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-weight: 800; font-size: 12px; }
+.steps strong { display: block; color: var(--ink); font-size: 13.5px; }
+@media (max-width: 620px) { .steps { grid-template-columns: minmax(0, 1fr); } }
 
 /* Náhled */
 .viewer { container-type: inline-size; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 10px; }
@@ -121,6 +132,10 @@ button { cursor: pointer; }
 .canvas-wrap { display: grid; place-items: center; overflow: auto; height: calc(100vh - var(--header) - 186px); min-height: 300px; border-radius: 10px; background-color: var(--check-b); background-image: linear-gradient(45deg, var(--check-a) 25%, transparent 25%, transparent 75%, var(--check-a) 75%), linear-gradient(45deg, var(--check-a) 25%, transparent 25%, transparent 75%, var(--check-a) 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
 .canvas-wrap.wall { background-color: var(--wall); background-image: linear-gradient(var(--wall-dark) 2px, transparent 2px), linear-gradient(90deg, var(--wall-dark) 2px, transparent 2px); background-size: 48px 48px; background-position: -1px -1px; }
 .canvas-box { position: relative; margin: 16px; line-height: 0; }
+.canvas-wrap { position: relative; }
+.viewer.busy .canvas-wrap::after { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: busy 0.9s linear infinite; }
+@keyframes busy { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+@media (prefers-reduced-motion: reduce) { .viewer.busy .canvas-wrap::after { animation: none; background-size: 100% 100%; opacity: .6; } }
 #view { display: block; image-rendering: pixelated; touch-action: none; cursor: grab; max-width: none; outline-offset: 4px; }
 #view.smooth { image-rendering: auto; }
 #view.dragging { cursor: grabbing; }
@@ -226,7 +241,7 @@ input[type='range'] { display: block; width: 100%; margin: 6px 0 0; accent-color
   .layout { grid-template-columns: minmax(0, 1fr); }
   .stage { position: static; }
   .canvas-wrap { height: min(62vh, calc(100vw + 8px)); min-height: 260px; }
-  .drop { min-height: 60vh; }
+  .drop { min-height: 60vh; padding: 20px 14px; }
 }
 @media (max-width: 400px) {
   .brand span { display: none; }
