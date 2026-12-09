@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>MapArt · obrázek na mapy do Minecraftu</title>
+  <meta name="description" content="Převeď obrázek na mapy do Minecraftu. Uvidíš přesně, jak budou vypadat, doladíš detaily a stáhneš soubor, ze kterého jdou mapy vyrobit.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="MapArt">
+  <meta property="og:title" content="MapArt: obrázek na mapy do Minecraftu">
+  <meta property="og:description" content="Přesný náhled v barvách mapy, nápisy, rámečky na zdi a soubor, ze kterého jdou mapy vyrobit.">
+  <meta property="og:url" content="https://garon92.github.io/MapArt/">
+  <meta name="theme-color" content="#eef0e6">
+  <script>
+    // Nastaví motiv před prvním vykreslením, ať tmavá stránka neblikne světle. Viz js/app.js.
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('mapart:theme'); } catch (e) {}
+      var theme = saved === 'dark' || saved === 'light' ? saved : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = theme;
+      if (theme === 'dark') document.querySelector('meta[name=theme-color]').content = '#15171a';
+    })();
+  </script>
+  <script>
+    // GitHub Pages nechává prohlížeč držet každý soubor deset minut, takže po nové verzi může běžet
+    // starý kód, nebo směs, která se ani nespustí. Všechny soubory jedné verze mají stejné datum.
+    // Podle něj se zastaralé soubory stáhnou znovu a stránka se jednou obnoví. Rozdělaná práce
+    // zůstane, aplikace si ji průběžně ukládá.
+    (function () {
+      if (!/\.github\.io$/.test(location.hostname)) return;
+      var root = location.origin + location.pathname;
+      var running = null;
+      var checked = 0;
+      function date(url, cache) {
+        return fetch(url, { cache: cache }).then(function (r) { return r.headers.get('last-modified'); });
+      }
+      function files() {
+        return performance.getEntriesByType('resource')
+          .map(function (e) { return e.name; })
+          .filter(function (name) { return name.indexOf(root) === 0; });
+      }
+      function refresh(latest) {
+        try {
+          if (sessionStorage.getItem('mapart:updated') === latest) return;
+          sessionStorage.setItem('mapart:updated', latest);
+        } catch (e) { return; }
+        Promise.all(files().concat(root).map(function (url) {
+          return fetch(url, { cache: 'reload' }).catch(function () {});
+        })).then(function () { location.reload(); });
+      }
+      addEventListener('load', function () {
+        date(root, 'no-store').then(function (latest) {
+          running = latest;
+          return Promise.all(files().map(function (url) { return date(url, 'force-cache'); })).then(function (dates) {
+            if (latest && dates.some(function (d) { return d && d !== latest; })) refresh(latest);
+          });
+        }).catch(function () {});
+      });
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden || !running || Date.now() - checked < 60000) return;
+        if (document.querySelector('dialog[open]')) return;
+        checked = Date.now();
+        date(root, 'no-store').then(function (latest) {
+          if (latest && latest !== running) refresh(latest);
+        }).catch(function () {});
+      });
+    })();
+  </script>
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./" aria-label="MapArt, na začátek">
+      <img src="assets/icon.svg" alt="" width="26" height="26">
+      <span>MapArt</span>
+    </a>
+    <div class="top-actions">
+      <button class="btn ghost" id="new-btn" type="button" hidden>Nový</button>
+      <button class="btn ghost" id="open-btn" type="button">Otevřít soubor</button>
+      <button class="icon-btn" id="theme-toggle" type="button" aria-label="Přepnout světlý a tmavý vzhled"></button>
+    </div>
+  </header>
+
+  <main class="layout empty" id="main">
+    <section class="stage" aria-label="Náhled">
+      <div class="drop" id="drop">
+        <div class="drop-inner">
+          <img src="assets/icon.svg" alt="" width="64" height="64">
+          <h1>Obrázek na mapy do Minecraftu</h1>
+          <p>Přetáhni sem obrázek, vlož ho ze schránky, nebo ho vyber. Uvidíš přesně, jak bude vypadat na mapě, doladíš detaily a stáhneš soubor, ze kterého jdou mapy vyrobit.</p>
+          <div class="drop-actions">
+            <button class="btn primary" id="pick-btn" type="button">Vybrat obrázek</button>
+            <button class="btn" id="blank-btn" type="button">Prázdná mapa s nápisem</button>
+          </div>
+          <p class="small">Všechno běží jen v prohlížeči, obrázek nikam neodchází.</p>
+        </div>
+      </div>
+
+      <div class="viewer" id="viewer" hidden>
+        <div class="view-bar">
+          <div class="seg" role="group" aria-label="Co ukázat">
+            <button type="button" data-view="result" aria-pressed="true">Mapa</button>
+            <button type="button" data-view="frames" aria-pressed="false">Na zdi</button>
+            <button type="button" data-view="original" aria-pressed="false">Předloha</button>
+          </div>
+          <div class="history">
+            <button class="icon-btn" type="button" id="undo" aria-label="Zpět" title="Zpět (Ctrl+Z)" disabled>↶</button>
+            <button class="icon-btn" type="button" id="redo" aria-label="Znovu" title="Znovu (Ctrl+Shift+Z)" disabled>↷</button>
+          </div>
+          <div class="zoom">
+            <button class="icon-btn" type="button" id="zoom-out" aria-label="Zmenšit náhled">−</button>
+            <button class="zoom-label" type="button" id="zoom-label" title="Přizpůsobit oknu">auto</button>
+            <button class="icon-btn" type="button" id="zoom-in" aria-label="Zvětšit náhled">+</button>
+          </div>
+        </div>
+        <div class="canvas-wrap" id="canvas-wrap">
+          <div class="canvas-box">
+            <canvas id="view" tabindex="0" aria-label="Náhled map. Tažením posuneš obrázek nebo nápis, šipkami o jeden bod."></canvas>
+            <svg id="overlay" aria-hidden="true"></svg>
+          </div>
+        </div>
+        <p class="info" id="info"></p>
+      </div>
+    </section>
+
+    <aside class="panel" id="panel" hidden>
+      <details open>
+        <summary>Velikost</summary>
+        <div class="row two">
+          <label>Mapy na šířku
+            <span class="stepper"><button type="button" data-step="columns" data-d="-1" aria-label="Méně map na šířku">−</button><output id="columns-out">1</output><button type="button" data-step="columns" data-d="1" aria-label="Víc map na šířku">+</button></span>
+          </label>
+          <label>Mapy na výšku
+            <span class="stepper"><button type="button" data-step="rows" data-d="-1" aria-label="Méně map na výšku">−</button><output id="rows-out">1</output><button type="button" data-step="rows" data-d="1" aria-label="Víc map na výšku">+</button></span>
+          </label>
+        </div>
+        <p class="hint" id="size-hint"></p>
+        <div class="field">Pozadí
+          <div class="row buttons">
+            <button class="btn small" type="button" id="bg-none" aria-pressed="true">Průhledné</button>
+            <button class="swatch-btn" type="button" id="bg-color" aria-pressed="false"><span class="swatch none" id="bg-swatch"></span>Barva</button>
+          </div>
+        </div>
+      </details>
+
+      <details open id="image-section">
+        <summary>Obrázek</summary>
+        <p class="source-name" id="source-name"></p>
+        <button class="btn small" type="button" id="image-btn">Vybrat jiný obrázek</button>
+        <div id="crop-controls">
+          <label class="field">Přizpůsobení
+            <select id="fit">
+              <option value="cover">Vyplnit celé mapy (okraje se oříznou)</option>
+              <option value="contain">Celý obrázek (zbude pozadí)</option>
+              <option value="stretch">Roztáhnout (zdeformuje)</option>
+            </select>
+          </label>
+          <label class="field">Přiblížení <output id="zoom-out-val"></output>
+            <input type="range" id="zoom" min="-300" max="400" step="1" value="0">
+          </label>
+          <div class="row buttons">
+            <button class="btn small" type="button" id="rotate">Otočit ↻</button>
+            <button class="btn small" type="button" id="flip" aria-pressed="false">Zrcadlit ⇋</button>
+            <button class="btn small" type="button" id="center">Vycentrovat</button>
+          </div>
+          <label class="check"><input type="checkbox" id="pixel-art"> Ostré pixely (pixel art, bez vyhlazení)</label>
+          <p class="hint">V náhledu obrázek posuneš tažením, přiblížíš Ctrl + kolečkem nebo sevřením prstů. Dvojklik vrátí výchozí výřez.</p>
+        </div>
+      </details>
+
+      <details open>
+        <summary>Barvy</summary>
+        <label class="field">Jas <output data-for="brightness"></output>
+          <input type="range" id="brightness" min="-100" max="100" step="1" value="0"></label>
+        <label class="field">Kontrast <output data-for="contrast"></output>
+          <input type="range" id="contrast" min="-100" max="100" step="1" value="0"></label>
+        <label class="field">Sytost <output data-for="saturation"></output>
+          <input type="range" id="saturation" min="-100" max="100" step="1" value="0"></label>
+        <label class="field">Paleta
+          <select id="mode"></select>
+        </label>
+        <label class="field">Rozptyl barev
+          <select id="dither">
+            <option value="floyd">Jemný (Floyd–Steinberg)</option>
+            <option value="atkinson">Kontrastní (Atkinson)</option>
+            <option value="bayer">Mřížka (Bayer)</option>
+            <option value="none">Žádný, ploché barvy</option>
+          </select>
+        </label>
+        <label class="field" id="strength-field">Síla rozptylu <output data-for="strength"></output>
+          <input type="range" id="strength" min="0" max="100" step="1" value="85"></label>
+        <p class="hint">Rozptyl skládá chybějící odstíny z teček sousedních barev. Fotkám pomůže, kresbám spíš uškodí. Nápisy rozptyl nemají nikdy.</p>
+        <p class="hint">Nejtmavší odstín z bloků postavit nejde, do mapy ho ale nástroj zapíše bez problému.</p>
+      </details>
+
+      <details open>
+        <summary>Nápisy</summary>
+        <div id="texts"></div>
+        <p class="hint">Nápis vyber kliknutím a táhni ho v náhledu, šipkami ho posuneš o jeden bod (se Shiftem o osm).</p>
+        <button class="btn small" type="button" id="add-text">+ Přidat nápis</button>
+      </details>
+
+      <details open>
+        <summary>Předmět ve hře</summary>
+        <label class="field">Název mapy
+          <input type="text" id="item-name" maxlength="50" placeholder="Třeba Vánoce 2026"></label>
+        <label class="field">Barva názvu
+          <select id="item-color"></select></label>
+        <label class="field">Popisek pod názvem (každý řádek zvlášť)
+          <textarea id="item-lore" rows="3" maxlength="200" placeholder="Pro: jméno hráče"></textarea></label>
+        <label class="field">Pro hráče (jméno ve hře)
+          <input type="text" id="player" maxlength="24" placeholder="nepovinné" autocomplete="off" spellcheck="false"></label>
+        <div class="tooltip-preview" id="tooltip-preview" aria-label="Jak bude vypadat popisek ve hře"></div>
+        <p class="hint">Popisek nejde v survivalu přidat ani změnit, takže mapu nikdo nepadělá. Více map dostane do popisku i to, kam patří.</p>
+      </details>
+
+      <details open class="export">
+        <summary>Stáhnout</summary>
+        <button class="btn primary wide" type="button" id="export">Stáhnout soubor .mapart.json</button>
+        <button class="btn wide" type="button" id="export-png">Stáhnout obrázek PNG</button>
+        <p class="hint">Soubor obsahuje přesné barvy každé mapy. Kdo spravuje server, z něj vyrobí mapy a dá ti je do inventáře. Stejný soubor jde zase otevřít a pokračovat v úpravách.</p>
+      </details>
+
+      <details id="colors-section">
+        <summary>Použité barvy <span class="count" id="colors-count"></span></summary>
+        <ol class="color-list" id="color-list"></ol>
+      </details>
+    </aside>
+  </main>
+
+  <input type="file" id="file-image" accept="image/*" hidden>
+  <input type="file" id="file-project" accept=".json,.mapart.json,application/json" hidden>
+
+  <dialog class="picker" id="picker">
+    <form method="dialog" class="picker-head">
+      <strong id="picker-title">Vyber barvu</strong>
+      <button class="icon-btn" value="cancel" aria-label="Zavřít">✕</button>
+    </form>
+    <div class="picker-grid" id="picker-grid"></div>
+    <p class="picker-hover" id="picker-hover">&nbsp;</p>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <noscript><p class="noscript">Pro spuštění je potřeba zapnout JavaScript.</p></noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

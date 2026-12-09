@@ -1,0 +1,10 @@
+{
+  "name": "mapart",
+  "private": true,
+  "type": "module",
+  "description": "Plánovač map do Minecraftu: obrázek převedený na mapy s přesným náhledem a souborem ke stažení",
+  "scripts": {
+    "start": "python3 -m http.server 4174 --bind 127.0.0.1",
+    "test": "node --test tests/*.test.js"
+  }
+}

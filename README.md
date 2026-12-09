@@ -1,0 +1,83 @@
+# MapArt
+
+Plánovač obrázků na mapy do Minecraftu. Vložíš obrázek a uvidíš přesně, jak bude vypadat na mapách. Doladíš výřez, barvy a nápisy a stáhneš soubor, ze kterého jdou mapy vyrobit bod po bodu. Běží celý v prohlížeči.
+
+**Web:** https://garon92.github.io/MapArt/
+
+## Co to umí
+
+- **Obrázek:** vybereš ho, přetáhneš na stránku nebo vložíš ze schránky. Velké fotky se samy zmenší. Jde začít i bez obrázku, jen s pozadím a nápisem.
+- **Velikost:** 1 až 8 map na šířku i na výšku, tedy až 64 map a 1024 × 1024 bodů. Jedna mapa je 128 × 128 bodů a na zdi zabere jeden rámeček.
+- **Výřez:** vyplnit celé mapy, ukázat celý obrázek, nebo roztáhnout. Obrázek se v náhledu posouvá tažením a přibližuje Ctrl + kolečkem nebo sevřením prstů. Dá se otočit i zrcadlit. Ostré pixely jsou pro pixel art. Pozadí je průhledné, nebo v barvě mapy.
+- **Barvy:** jas, kontrast a sytost. Paleta umí všech 244 barev map, nebo jen odstíny, které jdou postavit z bloků, buď do schodů, nebo naplocho. Rozptyl barev je Floyd–Steinberg, Atkinson nebo Bayer, případně žádný. Nejbližší barva se hledá v prostoru Oklab, takže odpovídá tomu, jak barvy vidí oko.
+- **Nápisy:** vlastní pixelové písmo s českou diakritikou je ostré i v nejmenší velikosti. Dále jde použít tučné Figtree a patkové Fraunces. Nastavuje se barva písmen a obrys nebo stín. Nápis se táhne v náhledu, šipkami se posune o jeden bod. Rozptyl barev se ho nikdy netýká.
+- **Náhled:** ukazuje přesně body map, takže co je v náhledu, to je v souboru. Přepíná se na pohled na zeď z rámečků a na předlohu pro srovnání. Při najetí myší ukáže barvu bodu a blok, ze kterého se dá postavit.
+- **Předmět ve hře:** název mapy, jeho barva a popisek pod názvem. Náhled ukazuje, jak bude vypadat ve hře.
+- **Stažení:** soubor `.mapart.json`, popsaný níže, a obrázek PNG. Soubor jde zase otevřít a pokračovat v úpravách.
+- **Pohodlí:** zpět a znovu (Ctrl+Z), tmavý režim a seznam použitých barev s bloky. Rozdělaná práce se drží v prohlížeči.
+
+## Soubor .mapart.json
+
+Stažený soubor je obyčejný JSON. Hlavní je pole `maps` s přesnými barvami každé mapy bod po bodu, tak jak je hra ukládá. Kdo spravuje server, z něj mapy vyrobí bez dohadování. Kdyby se soubor cestou poškodil, prozradí to kontrolní součet.
+
+| Pole | Co v něm je |
+| --- | --- |
+| `format`, `version` | vždy `"mapart"` a `1` |
+| `title` | název projektu |
+| `item.name` | název mapy ve hře, prázdný znamená bez vlastního názvu |
+| `item.nameColor` | barva názvu, jedna ze 16 barev textu v Minecraftu (`gold`, `aqua`, `white`…) |
+| `item.lore` | řádky popisku pod názvem |
+| `player` | komu mapy patří (nepovinné) |
+| `columns`, `rows` | kolik map je na šířku a na výšku, 1 až 8 |
+| `mapSize` | vždy `128` |
+| `maps[]` | jedna položka na mapu, po řádcích: `col`, `row`, `colors`, `crc32` |
+| `maps[].col`, `maps[].row` | pozice mapy od nuly, `0, 0` je vlevo nahoře, když se na zeď díváš |
+| `maps[].colors` | 16 384 bajtů v base64: 128 řádků po 128 bodech, shora dolů a každý zleva doprava |
+| `maps[].crc32` | CRC-32 těch 16 384 bajtů, šestnáctkově |
+| `encoding` | stručný popis kódování barev přímo v souboru |
+| `project` | nastavení a předloha, aby šel soubor znovu otevřít. K výrobě map není potřeba. |
+
+Bajt barvy je `id × 4 + odstín`, přesně jako pole `colors` v souboru mapy `data/minecraft/maps/<číslo>.dat`. Hodnota `id` je barva mapy od 1 do 61 (tabulka je v `js/palette.js`). Odstín násobí její RGB: 0 = ×180/255, 1 = ×220/255, 2 = ×255/255, 3 = ×135/255. Bajty 0 až 3 jsou průhledné.
+
+### Jak se z toho stanou mapy ve hře
+
+1. Každá položka `maps[]` se zapíše jako soubor mapy. Do `colors` jdou dekódované bajty, `locked` je 1, aby hra do mapy nic nedokreslila, `trackingPosition` je 0 a střed je daleko od míst, kde se hraje.
+2. Mapa dostane volné číslo, které nepoužívá žádná mapa hráčů.
+3. Hráč dostane předmět `filled_map` s tím číslem (`minecraft:map_id`), s názvem z `item.name` a popiskem z `item.lore`. U víc map se přidá řádek „Díl N/M · řádek R, sloupec S“, ať je jasné, kam která patří.
+
+Do zamčené mapy hra nic nedokreslí. Popisek pod názvem v survivalu nikdo nezmění ani nepřidá. Název jde přejmenovat na kovadlině jako u každého předmětu a kopírovat ji jde na kartografickém stole jako každou zamčenou mapu.
+
+## Kód
+
+| Soubor | Co dělá |
+| --- | --- |
+| `js/palette.js` | 61 barev map a jejich 4 odstíny |
+| `js/convert.js` | úpravy obrázku, převod na barvy map, rozptyl, nápisy a dělení na mapy |
+| `js/format.js` | soubor `.mapart.json`: zápis, kontrola a CRC-32 |
+| `js/pixelfont.js` | pixelové písmo 5 × 7 s českou diakritikou |
+| `js/app.js` | ovládání stránky |
+| `js/store.js` | rozdělaná práce v IndexedDB |
+
+## Vývoj
+
+Bez sestavování, stačí statický server:
+
+```bash
+npm start
+```
+
+Testy logiky:
+
+```bash
+npm test
+```
+
+## Nové verze
+
+GitHub Pages nechává prohlížeč držet každý soubor deset minut, takže hned po nasazení by mohl běžet starý kód, nebo směs, která se ani nespustí. Všechny soubory jedné verze mají stejné datum v hlavičce `Last-Modified`. Krátký skript v `index.html` podle něj pozná zastaralé soubory, stáhne je znovu a stránku jednou obnoví. Rozdělaná práce se při tom neztratí.
+
+## Zdroje a licence
+
+- Barvy map odpovídají tabulce `MapColor` v Javě 1.17 až 26.x a tomu, jak je hra ztmavuje.
+- Písma Figtree a Fraunces, SIL Open Font License. Pixelové písmo je vlastní.
+- Minecraft je značka Mojang Studios a Microsoftu, projekt s nimi nijak nesouvisí.

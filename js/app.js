@@ -1,0 +1,1262 @@
+// MapArt: obrázek na mapy do Minecraftu. Všechno běží v prohlížeči, obrázek nikam neodchází.
+import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, colorOfByte } from './palette.js';
+import { MAP, quantize, adjust, nearestByte, bytesToRgba, paintText, colorCounts } from './convert.js';
+import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
+import { pixelTextMask } from './pixelfont.js';
+import * as store from './store.js';
+
+const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+
+const FONTS = {
+  pixel: { label: 'Pixelové', min: 1, max: 12, unit: '×' },
+  sans: { label: 'Tučné', css: '800 {s}px Figtree, system-ui, sans-serif', min: 8, max: 240, unit: ' px' },
+  serif: { label: 'Patkové', css: '700 {s}px Fraunces, Georgia, serif', min: 8, max: 240, unit: ' px' },
+};
+const EFFECTS = { outline: 'Obrys', shadow: 'Stín', none: 'Bez okraje' };
+const DITHERS = ['floyd', 'atkinson', 'bayer', 'none'];
+const ZOOM_STEPS = [0.125, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32];
+const WHITE = 34;   // sníh, nejsvětlejší odstín
+const BLACK = 118;  // černá vlna
+const PAPER = 10;   // písek, světlý odstín
+const SAVED_SOURCE_LIMIT = 6e6;
+
+function defaults() {
+  return {
+    columns: 1, rows: 1, background: -1,
+    fit: 'cover', zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, pixelArt: false,
+    brightness: 0, contrast: 0, saturation: 0,
+    mode: 'all', dither: 'floyd', strength: 85,
+    texts: [],
+    item: { name: '', nameColor: 'gold', lore: '' },
+    player: '',
+  };
+}
+
+let state = defaults();
+let source = null;   // { url, name, img, w, h, mips }
+let result = null;   // { W, H, bytes, rgba, orig, boxes, counts }
+let view = 'result';
+let autoView = true;
+let viewScale = 1;
+let selected = -1;
+
+// ---------- kontrola uložených dat ----------
+const num = (v, min, max, def) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def);
+const int = (v, min, max, def) => Math.round(num(v, min, max, def));
+const oneOf = (v, list, def) => (list.includes(v) ? v : def);
+const paletteByte = (v, def) => (Number.isInteger(v) && colorOfByte(v) ? v : def);
+
+function sanitize(raw) {
+  if (!raw || typeof raw !== 'object') return defaults();
+  return {
+    columns: int(raw.columns, 1, MAX_SIDE, 1),
+    rows: int(raw.rows, 1, MAX_SIDE, 1),
+    background: raw.background === -1 ? -1 : paletteByte(raw.background, -1),
+    fit: oneOf(raw.fit, ['cover', 'contain', 'stretch'], 'cover'),
+    zoom: num(raw.zoom, 0.05, 20, 1),
+    offsetX: num(raw.offsetX, -10, 10, 0),
+    offsetY: num(raw.offsetY, -10, 10, 0),
+    rotate: oneOf(raw.rotate, [0, 90, 180, 270], 0),
+    flip: raw.flip === true,
+    pixelArt: raw.pixelArt === true,
+    brightness: int(raw.brightness, -100, 100, 0),
+    contrast: int(raw.contrast, -100, 100, 0),
+    saturation: int(raw.saturation, -100, 100, 0),
+    mode: oneOf(raw.mode, Object.keys(PALETTE_MODES), 'all'),
+    dither: oneOf(raw.dither, DITHERS, 'floyd'),
+    strength: int(raw.strength, 0, 100, 85),
+    texts: Array.isArray(raw.texts) ? raw.texts.slice(0, 20).map(sanitizeText) : [],
+    item: {
+      name: String(raw.item?.name ?? '').slice(0, 50),
+      nameColor: oneOf(raw.item?.nameColor, Object.keys(TEXT_COLORS), 'gold'),
+      lore: String(raw.item?.lore ?? '').slice(0, 400),
+    },
+    player: String(raw.player ?? '').slice(0, 24),
+  };
+}
+
+function sanitizeText(t) {
+  const font = oneOf(t?.font, Object.keys(FONTS), 'pixel');
+  const f = FONTS[font];
+  return {
+    text: String(t?.text ?? '').slice(0, 200),
+    font,
+    size: int(t?.size, f.min, f.max, font === 'pixel' ? 2 : 24),
+    x: num(t?.x, -1, 2, 0.5),
+    y: num(t?.y, -1, 2, 0.5),
+    color: paletteByte(t?.color, WHITE),
+    effect: oneOf(t?.effect, Object.keys(EFFECTS), 'outline'),
+    effectColor: paletteByte(t?.effectColor, BLACK),
+    effectSize: int(t?.effectSize, 1, 6, 1),
+  };
+}
+
+/** Barva upravená na povolené odstíny podle zvolené palety. */
+function inMode(byte) {
+  const c = colorOfByte(byte);
+  if (!c) return byte;
+  return PALETTE_MODES[state.mode].shades.includes(c.shade) ? byte : nearestByte(state.mode, ...c.rgb);
+}
+
+const rgbCss = (byte) => {
+  const c = colorOfByte(byte);
+  return c ? `rgb(${c.rgb.join(' ')})` : 'transparent';
+};
+
+function plural(n, one, few, many) {
+  return n === 1 ? one : n >= 2 && n <= 4 ? few : many;
+}
+
+// ---------- zdrojový obrázek ----------
+function decodeImage(url) {
+  const img = new Image();
+  img.src = url;
+  return img.decode().then(() => img, () => {
+    throw new Error('Tenhle obrázek prohlížeč neumí otevřít. Ulož ho jako PNG nebo JPG a zkus to znovu.');
+  });
+}
+
+/** Postupně zmenšované kopie: zmenšení v jednom kroku by bylo zubaté. */
+function buildMips(img) {
+  const levels = [img];
+  let cur = img, w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  while (Math.max(w, h) > 64) {
+    w = Math.max(1, Math.round(w / 2));
+    h = Math.max(1, Math.round(h / 2));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const x = c.getContext('2d');
+    x.imageSmoothingEnabled = true;
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(cur, 0, 0, w, h);
+    levels.push(c);
+    cur = c;
+  }
+  return levels;
+}
+
+function pickLevel(mips, w, h) {
+  let level = mips[0];
+  for (const m of mips) {
+    if (m.width >= w && m.height >= h) level = m;
+    else break;
+  }
+  return level;
+}
+
+async function setSource(url, name, size) {
+  let img = await decodeImage(url);
+  let w = img.naturalWidth, h = img.naturalHeight;
+  if (!w || !h) throw new Error('Obrázek je prázdný.');
+  if ((size ?? url.length * 0.75) > SAVED_SOURCE_LIMIT || Math.max(w, h) > 4096) {
+    // velkou fotku zmenšíme, mapy mají nejvýš 1024 bodů a projekt pak zůstane malý
+    const k = Math.min(1, 2048 / Math.max(w, h));
+    const tw = Math.max(1, Math.round(w * k)), th = Math.max(1, Math.round(h * k));
+    const c = document.createElement('canvas');
+    c.width = tw; c.height = th;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(pickLevel(buildMips(img), tw, th), 0, 0, tw, th);
+    const a = x.getImageData(0, 0, tw, th).data;
+    let alpha = false;
+    for (let i = 3; i < a.length; i += 4) if (a[i] < 255) { alpha = true; break; }
+    url = alpha ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.92);
+    img = await decodeImage(url);
+    w = tw; h = th;
+  }
+  source = { url, name: String(name || 'obrázek').slice(0, 120), img, w, h, mips: buildMips(img) };
+  store.set('source', { url, name: source.name });
+}
+
+function readDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(new Error('Soubor nejde přečíst.'));
+    r.readAsDataURL(file);
+  });
+}
+
+// ---------- vykreslení ----------
+const work = document.createElement('canvas');
+const wctx = work.getContext('2d', { willReadFrequently: true });
+const textCanvas = document.createElement('canvas');
+const tctx = textCanvas.getContext('2d', { willReadFrequently: true });
+const viewCanvas = $('#view');
+const vctx = viewCanvas.getContext('2d');
+const wrap = $('#canvas-wrap');
+const fontsReady = new Set();
+
+function drawSource(W, H) {
+  const s = source;
+  const swap = state.rotate === 90 || state.rotate === 270;
+  const iw = swap ? s.h : s.w, ih = swap ? s.w : s.h;
+  let sx, sy;
+  if (state.fit === 'stretch') {
+    sx = W / iw; sy = H / ih;
+  } else {
+    sx = sy = state.fit === 'contain' ? Math.min(W / iw, H / ih) : Math.max(W / iw, H / ih);
+  }
+  sx *= state.zoom; sy *= state.zoom;
+  const level = state.pixelArt ? s.mips[0] : pickLevel(s.mips, s.w * (swap ? sy : sx), s.h * (swap ? sx : sy));
+  wctx.save();
+  wctx.imageSmoothingEnabled = !state.pixelArt;
+  wctx.imageSmoothingQuality = 'high';
+  wctx.translate(W / 2 + state.offsetX * W, H / 2 + state.offsetY * H);
+  wctx.scale(state.flip ? -sx : sx, sy);
+  wctx.rotate((state.rotate * Math.PI) / 180);
+  wctx.drawImage(level, -s.w / 2, -s.h / 2, s.w, s.h);
+  wctx.restore();
+}
+
+function textMask(t, W, H) {
+  if (!t.text.trim()) return null;
+  const cx = Math.round(t.x * W), cy = Math.round(t.y * H);
+  const mask = new Uint8Array(W * H);
+  if (t.font === 'pixel') {
+    const m = pixelTextMask(t.text, t.size);
+    const left = cx - Math.floor(m.w / 2);
+    const top = cy - Math.floor(m.capBlock / 2) - m.capTop;
+    for (let y = 0; y < m.h; y++) {
+      const yy = top + y;
+      if (yy < 0 || yy >= H) continue;
+      for (let x = 0; x < m.w; x++) {
+        const xx = left + x;
+        if (xx >= 0 && xx < W && m.mask[y * m.w + x]) mask[yy * W + xx] = 1;
+      }
+    }
+  } else {
+    const css = FONTS[t.font].css.replace('{s}', t.size);
+    if (!fontsReady.has(css)) {
+      fontsReady.add(css);
+      document.fonts?.load(css, 'AÁČŽ').then(() => requestRender(), () => {});
+    }
+    if (textCanvas.width !== W || textCanvas.height !== H) { textCanvas.width = W; textCanvas.height = H; }
+    tctx.clearRect(0, 0, W, H);
+    tctx.font = css;
+    tctx.textAlign = 'center';
+    tctx.textBaseline = 'alphabetic';
+    tctx.fillStyle = '#000';
+    const lines = t.text.split('\n');
+    const cap = tctx.measureText('H').actualBoundingBoxAscent || t.size * 0.7;
+    const lh = Math.round(t.size * 1.2);
+    let base = Math.round(cy - ((lines.length - 1) * lh + cap) / 2 + cap);
+    for (const line of lines) { tctx.fillText(line, cx, base); base += lh; }
+    const a = tctx.getImageData(0, 0, W, H).data;
+    for (let i = 0; i < mask.length; i++) if (a[i * 4 + 3] >= 128) mask[i] = 1;
+  }
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    for (let x = 0; x < W; x++) {
+      if (!mask[row + x]) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      y1 = y;
+    }
+  }
+  return { mask, box: x1 < 0 ? null : { x0, y0, x1: x1 + 1, y1: y1 + 1 } };
+}
+
+let renderQueued = false;
+function requestRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => { renderQueued = false; render(); });
+}
+
+function render() {
+  const W = state.columns * MAP, H = state.rows * MAP;
+  if (work.width !== W || work.height !== H) { work.width = W; work.height = H; }
+  wctx.setTransform(1, 0, 0, 1, 0, 0);
+  wctx.clearRect(0, 0, W, H);
+  if (source) drawSource(W, H);
+  const rgba = wctx.getImageData(0, 0, W, H).data;
+  const bg = state.background >= 0 ? inMode(state.background) : -1;
+  const bgRgb = bg >= 0 ? colorOfByte(bg).rgb : null;
+  if (bgRgb) {
+    // poloprůhledné okraje obrázku smíchat s pozadím, ať kolem nich není lem
+    for (let i = 0; i < rgba.length; i += 4) {
+      const a = rgba[i + 3];
+      if (a === 0 || a === 255) continue;
+      const k = a / 255;
+      rgba[i] = rgba[i] * k + bgRgb[0] * (1 - k);
+      rgba[i + 1] = rgba[i + 1] * k + bgRgb[1] * (1 - k);
+      rgba[i + 2] = rgba[i + 2] * k + bgRgb[2] * (1 - k);
+      rgba[i + 3] = 255;
+    }
+  }
+  adjust(rgba, state);
+  const bytes = quantize(rgba, W, H, { mode: state.mode, dither: state.dither, strength: state.strength / 100 });
+  const orig = rgba;
+  for (let i = 0; i < bytes.length; i++) {
+    if (orig[i * 4 + 3] >= 128) { orig[i * 4 + 3] = 255; continue; }
+    if (bgRgb) {
+      bytes[i] = bg;
+      orig[i * 4] = bgRgb[0]; orig[i * 4 + 1] = bgRgb[1]; orig[i * 4 + 2] = bgRgb[2]; orig[i * 4 + 3] = 255;
+    } else {
+      orig[i * 4 + 3] = 0;
+    }
+  }
+  const boxes = [];
+  for (const t of state.texts) {
+    const m = textMask(t, W, H);
+    boxes.push(m?.box ?? null);
+    if (!m) continue;
+    const layer = new Uint8Array(W * H);
+    paintText(layer, W, H, m.mask, inMode(t.color), t.effect, inMode(t.effectColor), t.effectSize);
+    for (let i = 0; i < layer.length; i++) {
+      const v = layer[i];
+      if (!v) continue;
+      bytes[i] = v;
+      const [r, g, b] = colorOfByte(v).rgb;
+      orig[i * 4] = r; orig[i * 4 + 1] = g; orig[i * 4 + 2] = b; orig[i * 4 + 3] = 255;
+    }
+  }
+  result = { W, H, bytes, rgba: bytesToRgba(bytes), orig, boxes, counts: colorCounts(bytes) };
+  drawView();
+  updateInfo();
+  updateColorList();
+}
+
+// ---------- náhled ----------
+function fitScale(W, H) {
+  const aw = wrap.clientWidth - 32, ah = wrap.clientHeight - 32;
+  const dpr = window.devicePixelRatio || 1;
+  let s = Math.min(aw / W, ah / H);
+  if (s * dpr >= 1) s = Math.floor(s * dpr) / dpr;
+  return Math.max(s, 0.05);
+}
+
+function fmtScale(s) {
+  return s >= 1 ? `${Math.round(s * 100) / 100}×` : `${Math.round(s * 100)} %`;
+}
+
+function drawView() {
+  if (!result) return;
+  const { W, H } = result;
+  if (viewCanvas.width !== W || viewCanvas.height !== H) { viewCanvas.width = W; viewCanvas.height = H; }
+  vctx.putImageData(new ImageData(view === 'original' ? result.orig : result.rgba, W, H), 0, 0);
+  layoutView();
+}
+
+function layoutView() {
+  if (!result) return;
+  const { W, H } = result;
+  if (autoView) viewScale = fitScale(W, H);
+  const cw = Math.round(W * viewScale), ch = Math.round(H * viewScale);
+  viewCanvas.style.width = `${cw}px`;
+  viewCanvas.style.height = `${ch}px`;
+  viewCanvas.classList.toggle('smooth', viewScale < 1);
+  wrap.classList.toggle('wall', view === 'frames');
+  $('#zoom-label').textContent = (autoView ? 'auto · ' : '') + fmtScale(viewScale);
+  drawOverlay(cw, ch);
+}
+
+function drawOverlay(cw, ch) {
+  const svg = $('#overlay');
+  svg.setAttribute('width', cw);
+  svg.setAttribute('height', ch);
+  svg.setAttribute('viewBox', `0 0 ${result.W} ${result.H}`);
+  const parts = [];
+  const k = 1 / viewScale;
+  const many = state.columns * state.rows > 1;
+  if (view !== 'frames' && many) {
+    for (let c = 1; c < state.columns; c++) {
+      parts.push(`<line class="grid-b" x1="${c * MAP}" y1="0" x2="${c * MAP}" y2="${result.H}"/><line class="grid-w" x1="${c * MAP}" y1="0" x2="${c * MAP}" y2="${result.H}"/>`);
+    }
+    for (let r = 1; r < state.rows; r++) {
+      parts.push(`<line class="grid-b" x1="0" y1="${r * MAP}" x2="${result.W}" y2="${r * MAP}"/><line class="grid-w" x1="0" y1="${r * MAP}" x2="${result.W}" y2="${r * MAP}"/>`);
+    }
+    if (MAP / k >= 40) {
+      let n = 1;
+      for (let r = 0; r < state.rows; r++) {
+        for (let c = 0; c < state.columns; c++, n++) {
+          const w = String(n).length * 7 + 9;
+          parts.push(`<g transform="translate(${c * MAP + 4 * k} ${r * MAP + 4 * k}) scale(${k})"><rect class="tag" width="${w}" height="17" rx="5"/><text class="tag-text" x="${w / 2}" y="12.5">${n}</text></g>`);
+        }
+      }
+    }
+  }
+  const box = selected >= 0 ? result.boxes[selected] : null;
+  if (box && view !== 'frames') {
+    const p = 2 * k;
+    parts.push(`<rect class="sel" x="${box.x0 - p}" y="${box.y0 - p}" width="${box.x1 - box.x0 + 2 * p}" height="${box.y1 - box.y0 + 2 * p}"/>`);
+  }
+  svg.innerHTML = parts.join('');
+}
+
+function defaultInfo() {
+  if (!result) return '';
+  const n = state.columns * state.rows;
+  const colors = result.counts.size;
+  return `${n} ${plural(n, 'mapa', 'mapy', 'map')} · ${result.W} × ${result.H} bodů · ${colors} ${plural(colors, 'barva', 'barvy', 'barev')}`;
+}
+
+function updateInfo(text) {
+  $('#info').textContent = text ?? defaultInfo();
+}
+
+function hoverInfo(e) {
+  if (!result) return;
+  const p = toPx(e);
+  const x = Math.floor(p.x), y = Math.floor(p.y);
+  if (x < 0 || y < 0 || x >= result.W || y >= result.H) { updateInfo(); return; }
+  const c = colorOfByte(result.bytes[y * result.W + x]);
+  const n = Math.floor(y / MAP) * state.columns + Math.floor(x / MAP) + 1;
+  const where = state.columns * state.rows > 1 ? `mapa ${n}, ` : '';
+  const what = c ? `${c.name}, ${SHADE_NAMES[c.shade]} odstín (blok ${c.block})` : 'průhledné';
+  updateInfo(`${where}bod ${x % MAP} × ${y % MAP}: ${what}`);
+}
+
+// ---------- tažení, kolečko, šipky ----------
+function toPx(e) {
+  const r = viewCanvas.getBoundingClientRect();
+  return { x: ((e.clientX - r.left) / r.width) * result.W, y: ((e.clientY - r.top) / r.height) * result.H };
+}
+
+function hitText(p) {
+  const tol = 6 / viewScale;
+  for (let i = result.boxes.length - 1; i >= 0; i--) {
+    const b = result.boxes[i];
+    if (b && p.x >= b.x0 - tol && p.x <= b.x1 + tol && p.y >= b.y0 - tol && p.y <= b.y1 + tol) return i;
+  }
+  return -1;
+}
+
+function zoomAround(p, factor) {
+  const W = result.W, H = result.H;
+  const z = Math.min(20, Math.max(0.05, state.zoom * factor));
+  const f = z / state.zoom;
+  const cx = W / 2 + state.offsetX * W, cy = H / 2 + state.offsetY * H;
+  state.zoom = z;
+  state.offsetX = (p.x + (cx - p.x) * f - W / 2) / W;
+  state.offsetY = (p.y + (cy - p.y) * f - H / 2) / H;
+  syncZoomControl();
+  requestRender();
+  changed();
+}
+
+const pointers = new Map();
+let drag = null;
+let pinch = null;
+
+viewCanvas.addEventListener('pointerdown', (e) => {
+  if (!result || e.button > 0) return;
+  viewCanvas.focus({ preventScroll: true });
+  viewCanvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2 && source) {
+    drag = null;
+    const [a, b] = [...pointers.values()];
+    pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), mid: { clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 } };
+    return;
+  }
+  if (pointers.size > 1) return;
+  const p = toPx(e);
+  const hit = hitText(p);
+  if (hit >= 0) {
+    select(hit);
+    const t = state.texts[hit];
+    drag = { kind: 'text', i: hit, sx: e.clientX, sy: e.clientY, x: t.x, y: t.y };
+  } else {
+    if (selected >= 0) select(-1);
+    if (source) drag = { kind: 'image', sx: e.clientX, sy: e.clientY, x: state.offsetX, y: state.offsetY };
+  }
+  if (drag) viewCanvas.classList.add('dragging');
+});
+
+viewCanvas.addEventListener('pointermove', (e) => {
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && pointers.size >= 2) {
+    const [a, b] = [...pointers.values()];
+    const dist = Math.hypot(a.x - b.x, a.y - b.y);
+    const mid = { clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 };
+    state.offsetX += (mid.clientX - pinch.mid.clientX) / viewScale / result.W;
+    state.offsetY += (mid.clientY - pinch.mid.clientY) / viewScale / result.H;
+    if (pinch.dist > 0 && dist > 0) zoomAround(toPx(mid), dist / pinch.dist);
+    pinch = { dist, mid };
+    return;
+  }
+  if (!drag) { hoverInfo(e); return; }
+  const dx = (e.clientX - drag.sx) / viewScale, dy = (e.clientY - drag.sy) / viewScale;
+  if (drag.kind === 'text') {
+    const t = state.texts[drag.i];
+    t.x = drag.x + dx / result.W;
+    t.y = drag.y + dy / result.H;
+    if (Math.abs(t.x - 0.5) * result.W * viewScale < 6) t.x = 0.5; // přichytit na střed
+  } else {
+    state.offsetX = drag.x + dx / result.W;
+    state.offsetY = drag.y + dy / result.H;
+  }
+  requestRender();
+});
+
+function endPointer(e) {
+  pointers.delete(e.pointerId);
+  if (pointers.size < 2) pinch = null;
+  if (pointers.size === 0 && drag) {
+    drag = null;
+    viewCanvas.classList.remove('dragging');
+    changed();
+  }
+}
+viewCanvas.addEventListener('pointerup', endPointer);
+viewCanvas.addEventListener('pointercancel', endPointer);
+viewCanvas.addEventListener('pointerleave', () => { if (!drag) updateInfo(); });
+
+viewCanvas.addEventListener('wheel', (e) => {
+  if (!source || !result || !(e.ctrlKey || e.metaKey)) return;
+  e.preventDefault();
+  zoomAround(toPx(e), Math.exp(-e.deltaY * 0.01));
+}, { passive: false });
+
+viewCanvas.addEventListener('dblclick', (e) => {
+  if (!source || !result || hitText(toPx(e)) >= 0) return;
+  Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0 });
+  syncZoomControl();
+  requestRender();
+  changed();
+});
+
+viewCanvas.addEventListener('keydown', (e) => {
+  const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (!d || !result) return;
+  e.preventDefault();
+  const step = e.shiftKey ? 8 : 1;
+  if (selected >= 0) {
+    const t = state.texts[selected];
+    t.x += (d[0] * step) / result.W;
+    t.y += (d[1] * step) / result.H;
+  } else if (source) {
+    state.offsetX += (d[0] * step) / result.W;
+    state.offsetY += (d[1] * step) / result.H;
+  } else return;
+  requestRender();
+  changed();
+});
+
+// ---------- přepínání náhledu ----------
+$$('[data-view]').forEach((b) => b.addEventListener('click', () => {
+  view = b.dataset.view;
+  $$('[data-view]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  drawView();
+}));
+
+function setViewZoom(dir) {
+  if (!result) return;
+  const cur = viewScale;
+  const next = dir > 0 ? ZOOM_STEPS.find((s) => s > cur + 1e-6) : [...ZOOM_STEPS].reverse().find((s) => s < cur - 1e-6);
+  if (!next) return;
+  autoView = false;
+  viewScale = next;
+  layoutView();
+}
+$('#zoom-in').addEventListener('click', () => setViewZoom(1));
+$('#zoom-out').addEventListener('click', () => setViewZoom(-1));
+$('#zoom-label').addEventListener('click', () => { autoView = true; layoutView(); });
+new ResizeObserver(() => { if (autoView) layoutView(); }).observe(wrap);
+
+// ---------- historie (zpět / znovu) ----------
+let past = [];
+let future = [];
+let snap = null;
+let commitTimer = 0;
+let saveTimer = 0;
+
+function snapshot() {
+  return JSON.stringify(state);
+}
+
+function resetHistory() {
+  past = [];
+  future = [];
+  snap = snapshot();
+  updateUndo();
+}
+
+function commit() {
+  clearTimeout(commitTimer);
+  const s = snapshot();
+  if (s === snap) return;
+  if (snap !== null) {
+    past.push(snap);
+    if (past.length > 100) past.shift();
+  }
+  future = [];
+  snap = s;
+  updateUndo();
+}
+
+/** Po každé změně: za chvíli uložit do historie a do prohlížeče. */
+function changed() {
+  clearTimeout(commitTimer);
+  commitTimer = setTimeout(commit, 350);
+  scheduleSave();
+}
+
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => store.set('state', state), 400);
+}
+
+function restore(s) {
+  state = sanitize(JSON.parse(s));
+  if (selected >= state.texts.length) selected = -1;
+  syncPanel();
+  render();
+  scheduleSave();
+}
+
+function undo() {
+  commit();
+  if (!past.length) return;
+  future.push(snap);
+  snap = past.pop();
+  restore(snap);
+  updateUndo();
+}
+
+function redo() {
+  if (!future.length) return;
+  past.push(snap);
+  snap = future.pop();
+  restore(snap);
+  updateUndo();
+}
+
+function updateUndo() {
+  $('#undo').disabled = !past.length && snapshot() === snap;
+  $('#redo').disabled = !future.length;
+}
+
+$('#undo').addEventListener('click', undo);
+$('#redo').addEventListener('click', redo);
+document.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey)) return;
+  const typing = e.target.closest?.('input, textarea, select');
+  const k = e.key.toLowerCase();
+  if (typing || $('#viewer').hidden) return;
+  if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+  else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); }
+});
+
+// ---------- panel ----------
+function setOutput(id, text) {
+  const o = $(`output[data-for="${id}"]`);
+  if (o) o.textContent = text;
+}
+
+const signed = (v) => (v > 0 ? `+${v}` : String(v));
+
+function syncZoomControl() {
+  $('#zoom').value = Math.round(Math.log2(state.zoom) * 100);
+  $('#zoom-out-val').textContent = `${Math.round(state.zoom * 100)} %`;
+}
+
+function updateSizeHint() {
+  const n = state.columns * state.rows;
+  const W = state.columns * MAP, H = state.rows * MAP;
+  $('#size-hint').textContent = n === 1
+    ? `Jedna mapa, ${W} × ${H} bodů. Na zdi zabere jeden rámeček.`
+    : `${n} ${plural(n, 'mapa', 'mapy', 'map')}, ${W} × ${H} bodů. Na zdi zaberou ${state.columns} × ${state.rows} rámečků.`;
+}
+
+function syncPanel() {
+  $('#columns-out').value = state.columns;
+  $('#rows-out').value = state.rows;
+  $('#fit').value = state.fit;
+  syncZoomControl();
+  $('#pixel-art').checked = state.pixelArt;
+  $('#flip').setAttribute('aria-pressed', String(state.flip));
+  for (const id of ['brightness', 'contrast', 'saturation']) {
+    $(`#${id}`).value = state[id];
+    setOutput(id, signed(state[id]));
+  }
+  $('#strength').value = state.strength;
+  setOutput('strength', `${state.strength} %`);
+  $('#mode').value = state.mode;
+  $('#dither').value = state.dither;
+  $('#strength-field').hidden = state.dither === 'none';
+  $('#bg-none').setAttribute('aria-pressed', String(state.background < 0));
+  $('#bg-color').setAttribute('aria-pressed', String(state.background >= 0));
+  $('#bg-swatch').style.background = state.background >= 0 ? rgbCss(inMode(state.background)) : '';
+  $('#bg-swatch').classList.toggle('none', state.background < 0);
+  $('#crop-controls').hidden = !source;
+  $('#image-btn').textContent = source ? 'Vybrat jiný obrázek' : 'Přidat obrázek';
+  $('#source-name').textContent = source ? source.name : 'Bez obrázku, jen pozadí a nápisy.';
+  $('#item-name').value = state.item.name;
+  $('#item-color').value = state.item.nameColor;
+  $('#item-lore').value = state.item.lore;
+  $('#player').value = state.player;
+  updateSizeHint();
+  renderTextCards();
+  renderTooltip();
+}
+
+$$('[data-step]').forEach((b) => b.addEventListener('click', () => {
+  const key = b.dataset.step;
+  const v = Math.min(MAX_SIDE, Math.max(1, state[key] + Number(b.dataset.d)));
+  if (v === state[key]) return;
+  state[key] = v;
+  syncPanel();
+  autoView = true;
+  requestRender();
+  changed();
+}));
+
+$('#fit').addEventListener('change', (e) => { state.fit = e.target.value; requestRender(); changed(); });
+$('#zoom').addEventListener('input', (e) => {
+  state.zoom = 2 ** (Number(e.target.value) / 100);
+  $('#zoom-out-val').textContent = `${Math.round(state.zoom * 100)} %`;
+  requestRender();
+  changed();
+});
+$('#rotate').addEventListener('click', () => { state.rotate = (state.rotate + 90) % 360; requestRender(); changed(); });
+$('#flip').addEventListener('click', () => {
+  state.flip = !state.flip;
+  $('#flip').setAttribute('aria-pressed', String(state.flip));
+  requestRender();
+  changed();
+});
+$('#center').addEventListener('click', () => {
+  Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0 });
+  syncZoomControl();
+  requestRender();
+  changed();
+});
+$('#pixel-art').addEventListener('change', (e) => { state.pixelArt = e.target.checked; requestRender(); changed(); });
+
+for (const id of ['brightness', 'contrast', 'saturation', 'strength']) {
+  $(`#${id}`).addEventListener('input', (e) => {
+    state[id] = Number(e.target.value);
+    setOutput(id, id === 'strength' ? `${state[id]} %` : signed(state[id]));
+    requestRender();
+    changed();
+  });
+}
+$('#mode').addEventListener('change', (e) => { state.mode = e.target.value; syncPanel(); requestRender(); changed(); });
+$('#dither').addEventListener('change', (e) => {
+  state.dither = e.target.value;
+  $('#strength-field').hidden = state.dither === 'none';
+  requestRender();
+  changed();
+});
+
+$('#bg-none').addEventListener('click', () => { state.background = -1; syncPanel(); requestRender(); changed(); });
+$('#bg-color').addEventListener('click', () => {
+  pickColor('Barva pozadí', state.background >= 0 ? state.background : PAPER, (b) => {
+    state.background = b;
+    syncPanel();
+    requestRender();
+    changed();
+  });
+});
+
+// ---------- nápisy ----------
+function newText() {
+  return {
+    text: 'Nápis',
+    font: 'pixel',
+    size: Math.max(1, Math.min(12, Math.min(state.columns, state.rows) * 2)),
+    x: 0.5,
+    y: state.texts.length ? 0.5 : 0.82,
+    color: WHITE,
+    effect: 'outline',
+    effectColor: BLACK,
+    effectSize: 1,
+  };
+}
+
+function select(i) {
+  selected = i;
+  $$('.text-card').forEach((c) => c.classList.toggle('active', Number(c.dataset.i) === i));
+  if (result) layoutView();
+}
+
+function sizeLabel(t) {
+  return `${t.size}${FONTS[t.font].unit}`;
+}
+
+function textCard(t, i) {
+  const el = document.createElement('div');
+  el.className = `text-card${i === selected ? ' active' : ''}`;
+  el.dataset.i = String(i);
+  const f = FONTS[t.font];
+  el.innerHTML = `
+    <label class="field">Text <textarea rows="2" maxlength="200" data-k="text" spellcheck="false"></textarea></label>
+    <div class="row two">
+      <label class="field">Písmo
+        <select data-k="font">${Object.entries(FONTS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select>
+      </label>
+      <label class="field">Velikost <output></output>
+        <input type="range" data-k="size" min="${f.min}" max="${f.max}" step="1">
+      </label>
+    </div>
+    <div class="row buttons">
+      <button type="button" class="swatch-btn" data-pick="color"><span class="swatch"></span>Písmena</button>
+      <select class="mini-select" data-k="effect" aria-label="Okraj písmen">${Object.entries(EFFECTS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+      <button type="button" class="swatch-btn" data-pick="effectColor"><span class="swatch"></span>Okraj</button>
+      <span class="stepper mini" title="Šířka okraje v bodech"><button type="button" data-es="-1" aria-label="Užší okraj">−</button><output></output><button type="button" data-es="1" aria-label="Širší okraj">+</button></span>
+    </div>
+    <div class="row buttons">
+      <button type="button" class="btn small" data-act="hcenter">↔ Na střed</button>
+      <button type="button" class="btn small" data-act="vcenter">↕ Na střed</button>
+      <button type="button" class="btn small danger" data-act="remove">Smazat</button>
+    </div>`;
+  $('[data-k="text"]', el).value = t.text;
+  $('[data-k="font"]', el).value = t.font;
+  $('[data-k="size"]', el).value = t.size;
+  $('.field output', el).textContent = sizeLabel(t);
+  $('[data-k="effect"]', el).value = t.effect;
+  $('[data-pick="color"] .swatch', el).style.background = rgbCss(inMode(t.color));
+  $('[data-pick="effectColor"] .swatch', el).style.background = rgbCss(inMode(t.effectColor));
+  $('[data-pick="effectColor"]', el).hidden = t.effect === 'none';
+  $('.stepper.mini', el).hidden = t.effect === 'none';
+  $('.stepper.mini output', el).textContent = String(t.effectSize);
+  return el;
+}
+
+function renderTextCards() {
+  $('#texts').replaceChildren(...state.texts.map(textCard));
+}
+
+const cardIndex = (e) => Number(e.target.closest('.text-card')?.dataset.i ?? -1);
+
+$('#texts').addEventListener('focusin', (e) => {
+  const i = cardIndex(e);
+  if (i >= 0 && i !== selected) select(i);
+});
+
+$('#texts').addEventListener('input', (e) => {
+  const i = cardIndex(e);
+  const t = state.texts[i];
+  const k = e.target.dataset.k;
+  if (!t || !k) return;
+  if (k === 'text') t.text = e.target.value;
+  if (k === 'size') {
+    t.size = Number(e.target.value);
+    e.target.closest('.field').querySelector('output').textContent = sizeLabel(t);
+  }
+  requestRender();
+  changed();
+});
+
+$('#texts').addEventListener('change', (e) => {
+  const i = cardIndex(e);
+  const t = state.texts[i];
+  const k = e.target.dataset.k;
+  if (!t || !k) return;
+  if (k === 'font') {
+    const was = t.font;
+    t.font = e.target.value;
+    if ((was === 'pixel') !== (t.font === 'pixel')) {
+      const f = FONTS[t.font];
+      t.size = Math.min(f.max, Math.max(f.min, t.font === 'pixel' ? Math.round(t.size / 10) : t.size * 10));
+    }
+    const range = e.target.closest('.text-card').querySelector('[data-k="size"]');
+    range.min = FONTS[t.font].min;
+    range.max = FONTS[t.font].max;
+    range.value = t.size;
+    range.closest('.field').querySelector('output').textContent = sizeLabel(t);
+  }
+  if (k === 'effect') {
+    t.effect = e.target.value;
+    const card = e.target.closest('.text-card');
+    $('[data-pick="effectColor"]', card).hidden = t.effect === 'none';
+    $('.stepper.mini', card).hidden = t.effect === 'none';
+  }
+  requestRender();
+  changed();
+});
+
+$('#texts').addEventListener('click', (e) => {
+  const i = cardIndex(e);
+  const t = state.texts[i];
+  if (!t) return;
+  const pick = e.target.closest('[data-pick]')?.dataset.pick;
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  const es = e.target.closest('[data-es]')?.dataset.es;
+  if (pick) {
+    pickColor(pick === 'color' ? 'Barva písmen' : 'Barva okraje', t[pick], (b) => {
+      t[pick] = b;
+      renderTextCards();
+      requestRender();
+      changed();
+    });
+  } else if (es) {
+    t.effectSize = Math.min(6, Math.max(1, t.effectSize + Number(es)));
+    e.target.closest('.stepper').querySelector('output').textContent = String(t.effectSize);
+    requestRender();
+    changed();
+  } else if (act === 'hcenter' || act === 'vcenter') {
+    t[act === 'hcenter' ? 'x' : 'y'] = 0.5;
+    requestRender();
+    changed();
+  } else if (act === 'remove') {
+    state.texts.splice(i, 1);
+    selected = -1;
+    renderTextCards();
+    requestRender();
+    changed();
+  }
+});
+
+$('#add-text').addEventListener('click', () => {
+  state.texts.push(newText());
+  selected = state.texts.length - 1;
+  renderTextCards();
+  requestRender();
+  changed();
+  const area = $(`.text-card[data-i="${selected}"] textarea`);
+  area?.focus();
+  area?.select();
+});
+
+// ---------- výběr barvy ----------
+function pickColor(title, current, onPick) {
+  const dlg = $('#picker');
+  const grid = $('#picker-grid');
+  const hover = $('#picker-hover');
+  $('#picker-title').textContent = title;
+  const shades = [3, 0, 1, 2].filter((s) => PALETTE_MODES[state.mode].shades.includes(s));
+  const cur = inMode(current);
+  grid.replaceChildren();
+  for (const [id] of BASE_COLORS) {
+    for (const sh of shades) {
+      const c = colorOfByte(id * 4 + sh);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.style.background = `rgb(${c.rgb.join(' ')})`;
+      const label = `${c.name}, ${SHADE_NAMES[sh]}`;
+      b.setAttribute('aria-label', label);
+      if (c.byte === cur) b.classList.add('on');
+      const show = () => { hover.textContent = `${label} · blok ${c.block}`; };
+      b.addEventListener('pointerenter', show);
+      b.addEventListener('focus', show);
+      b.addEventListener('click', () => { dlg.close(); onPick(c.byte); });
+      grid.append(b);
+    }
+  }
+  hover.textContent = ' ';
+  dlg.showModal();
+  (grid.querySelector('.on') ?? grid.firstElementChild)?.focus();
+}
+
+// ---------- předmět ve hře ----------
+function loreLines() {
+  return state.item.lore.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 6).map((l) => l.slice(0, 60));
+}
+
+function renderTooltip() {
+  const el = $('#tooltip-preview');
+  const line = (text, color, cls) => {
+    const d = document.createElement('div');
+    d.textContent = text;
+    d.style.color = color;
+    if (cls) d.className = cls;
+    return d;
+  };
+  const n = state.columns * state.rows;
+  const parts = [line(state.item.name.trim() || 'Mapa', TEXT_COLORS[state.item.nameColor], 'name')];
+  for (const l of loreLines()) parts.push(line(l, TEXT_COLORS.gray));
+  if (n > 1) parts.push(line(`Díl 1/${n} · řádek 1, sloupec 1`, TEXT_COLORS.dark_gray));
+  el.replaceChildren(...parts);
+}
+
+$('#item-name').addEventListener('input', (e) => { state.item.name = e.target.value; renderTooltip(); changed(); });
+$('#item-color').addEventListener('change', (e) => { state.item.nameColor = e.target.value; renderTooltip(); changed(); });
+$('#item-lore').addEventListener('input', (e) => { state.item.lore = e.target.value; renderTooltip(); changed(); });
+$('#player').addEventListener('input', (e) => { state.player = e.target.value.trim(); changed(); });
+
+// ---------- použité barvy ----------
+function updateColorList() {
+  if (!result) return;
+  $('#colors-count').textContent = `(${result.counts.size})`;
+  if (!$('#colors-section').open) return;
+  const items = [...result.counts].sort((a, b) => b[1] - a[1]).map(([byte, n]) => {
+    const c = colorOfByte(byte);
+    const li = document.createElement('li');
+    const sw = document.createElement('span');
+    sw.className = 'swatch';
+    sw.style.background = rgbCss(byte);
+    const what = document.createElement('span');
+    what.className = 'what';
+    what.textContent = `${c.name}, ${SHADE_NAMES[c.shade]} `;
+    const small = document.createElement('small');
+    small.textContent = c.block;
+    what.append(small);
+    const count = document.createElement('span');
+    count.className = 'n';
+    count.textContent = String(n);
+    li.append(sw, what, count);
+    return li;
+  });
+  $('#color-list').replaceChildren(...items);
+}
+$('#colors-section').addEventListener('toggle', updateColorList);
+
+// ---------- stažení ----------
+function slug(s) {
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'mapart';
+}
+
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function baseName() {
+  return slug(state.item.name || (source?.name ?? '').replace(/\.[a-z0-9]+$/i, '') || 'mapart');
+}
+
+$('#export').addEventListener('click', () => {
+  if (!result) return;
+  commit();
+  const file = buildFile({
+    title: state.item.name.trim() || source?.name || 'MapArt',
+    item: { name: state.item.name.trim(), nameColor: state.item.nameColor, lore: loreLines() },
+    player: state.player,
+    columns: state.columns,
+    rows: state.rows,
+    bytes: result.bytes,
+    project: { settings: state, source: source ? { name: source.name, url: source.url } : null },
+    app: 'MapArt https://garon92.github.io/MapArt/',
+  });
+  download(new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' }), `${baseName()}.mapart.json`);
+  const n = state.columns * state.rows;
+  toast(`Staženo: ${n} ${plural(n, 'mapa', 'mapy', 'map')} v souboru ${baseName()}.mapart.json`);
+});
+
+$('#export-png').addEventListener('click', () => {
+  if (!result) return;
+  const { W, H } = result;
+  const k = Math.max(1, Math.floor(2048 / Math.max(W, H)));
+  const src = document.createElement('canvas');
+  src.width = W; src.height = H;
+  src.getContext('2d').putImageData(new ImageData(result.rgba, W, H), 0, 0);
+  const c = document.createElement('canvas');
+  c.width = W * k; c.height = H * k;
+  const x = c.getContext('2d');
+  x.imageSmoothingEnabled = false;
+  x.drawImage(src, 0, 0, W * k, H * k);
+  c.toBlob((blob) => blob && download(blob, `${baseName()}.png`), 'image/png');
+});
+
+// ---------- otevření ----------
+async function openProject(file) {
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    throw new Error('Soubor není MapArt (.mapart.json).');
+  }
+  const parsed = parseFile(data);
+  const settings = parsed.project?.settings;
+  const src = parsed.project?.source;
+  if (settings) {
+    if (src?.url) await setSource(String(src.url), src.name);
+    else { source = null; store.del('source'); }
+    state = sanitize(settings);
+  } else {
+    // jen hotové mapy bez projektu: ukázat je jako ostrý obrázek (vyjdou bod po bodu stejně)
+    const bytes = joinTiles(parsed.maps, parsed.columns, parsed.rows);
+    const c = document.createElement('canvas');
+    c.width = parsed.columns * MAP; c.height = parsed.rows * MAP;
+    c.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), c.width, c.height), 0, 0);
+    await setSource(c.toDataURL('image/png'), 'mapy ze souboru.png');
+    state = { ...defaults(), columns: parsed.columns, rows: parsed.rows, fit: 'stretch', pixelArt: true, dither: 'none' };
+  }
+  state.item = { name: parsed.item.name, nameColor: oneOf(parsed.item.nameColor, Object.keys(TEXT_COLORS), 'gold'), lore: parsed.item.lore.join('\n') };
+  state.player = parsed.player ?? '';
+  selected = -1;
+  autoView = true;
+  showEditor();
+  syncPanel();
+  render();
+  resetHistory();
+  store.set('state', state);
+  toast(`Otevřeno: ${parsed.title || file.name}`);
+}
+
+async function openImage(file) {
+  const url = await readDataUrl(file);
+  await setSource(url, file.name, file.size);
+  Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false });
+  const small = Math.max(source.w, source.h) <= 160;
+  state.pixelArt = small;
+  if (small) state.dither = 'none';
+  autoView = true;
+  showEditor();
+  syncPanel();
+  render();
+  resetHistory();
+  store.set('state', state);
+  if (small) toast('Malý obrázek: zapnul jsem ostré pixely a vypnul rozptyl barev.');
+}
+
+async function openFile(file) {
+  if (!file) return;
+  try {
+    if (/\.json$/i.test(file.name) || file.type === 'application/json') await openProject(file);
+    else await openImage(file);
+  } catch (err) {
+    toast(err.message || 'Soubor nejde otevřít.', { error: true });
+  }
+}
+
+$('#pick-btn').addEventListener('click', () => $('#file-image').click());
+$('#image-btn').addEventListener('click', () => $('#file-image').click());
+$('#open-btn').addEventListener('click', () => $('#file-project').click());
+for (const id of ['#file-image', '#file-project']) {
+  $(id).addEventListener('change', (e) => {
+    openFile(e.target.files[0]);
+    e.target.value = '';
+  });
+}
+
+document.addEventListener('dragover', (e) => {
+  if (![...(e.dataTransfer?.types ?? [])].includes('Files')) return;
+  e.preventDefault();
+  document.body.classList.add('file-over');
+});
+document.addEventListener('dragleave', (e) => {
+  if (e.relatedTarget === null) document.body.classList.remove('file-over');
+});
+document.addEventListener('drop', (e) => {
+  document.body.classList.remove('file-over');
+  const file = e.dataTransfer?.files?.[0];
+  if (!file) return;
+  e.preventDefault();
+  openFile(file);
+});
+document.addEventListener('paste', (e) => {
+  if (e.target.closest?.('input, textarea')) return;
+  const item = [...(e.clipboardData?.items ?? [])].find((i) => i.type.startsWith('image/'));
+  if (!item) return;
+  e.preventDefault();
+  const blob = item.getAsFile();
+  openFile(new File([blob], `vlozeny-obrazek.${(blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: blob.type }));
+});
+
+$('#blank-btn').addEventListener('click', () => {
+  state = defaults();
+  source = null;
+  store.del('source');
+  state.background = PAPER;
+  state.texts = [{ ...newText(), text: 'Ahoj!', y: 0.5, size: 3, color: BLACK, effect: 'none' }];
+  selected = 0;
+  autoView = true;
+  showEditor();
+  syncPanel();
+  render();
+  resetHistory();
+  store.set('state', state);
+});
+
+$('#new-btn').addEventListener('click', () => {
+  commit();
+  const prev = { state: snapshot(), source };
+  state = defaults();
+  source = null;
+  result = null;
+  selected = -1;
+  store.del('state');
+  store.del('source');
+  showStart();
+  toast('Začínáš znovu.', {
+    action: {
+      label: 'Vrátit',
+      run: () => {
+        source = prev.source;
+        state = sanitize(JSON.parse(prev.state));
+        if (source) store.set('source', { url: source.url, name: source.name });
+        store.set('state', state);
+        showEditor();
+        syncPanel();
+        render();
+        resetHistory();
+      },
+    },
+  });
+});
+
+function showEditor() {
+  $('#drop').hidden = true;
+  $('#viewer').hidden = false;
+  $('#panel').hidden = false;
+  $('#new-btn').hidden = false;
+  $('#main').classList.remove('empty');
+}
+
+function showStart() {
+  $('#drop').hidden = false;
+  $('#viewer').hidden = true;
+  $('#panel').hidden = true;
+  $('#new-btn').hidden = true;
+  $('#main').classList.add('empty');
+}
+
+// ---------- hláška ----------
+let toastTimer = 0;
+function toast(message, { error = false, action = null } = {}) {
+  const el = $('#toast');
+  el.replaceChildren(document.createTextNode(message));
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'toast-btn';
+    b.textContent = action.label;
+    b.addEventListener('click', () => { el.classList.remove('show'); action.run(); });
+    el.append(b);
+  }
+  el.classList.toggle('error', error);
+  el.classList.toggle('has-action', Boolean(action));
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), action ? 8000 : error ? 6000 : 3500);
+}
+
+// ---------- vzhled ----------
+$('#theme-toggle').addEventListener('click', () => {
+  const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem('mapart:theme', theme); } catch { /* bez úložiště */ }
+  $('meta[name=theme-color]').content = theme === 'dark' ? '#15171a' : '#eef0e6';
+});
+
+// ---------- start ----------
+function fillSelects() {
+  $('#mode').replaceChildren(...Object.entries(PALETTE_MODES).map(([k, v]) => new Option(v.label, k)));
+  $('#item-color').replaceChildren(...Object.keys(TEXT_COLORS).map((k) => new Option(TEXT_COLOR_NAMES[k], k)));
+}
+
+async function init() {
+  fillSelects();
+  const saved = await store.get('state');
+  const savedSource = await store.get('source');
+  if (saved && (savedSource?.url || saved.texts?.length || saved.background >= 0)) {
+    try {
+      if (savedSource?.url) await setSource(savedSource.url, savedSource.name);
+      state = sanitize(saved);
+      showEditor();
+      syncPanel();
+      render();
+      resetHistory();
+      return;
+    } catch {
+      source = null;
+      state = defaults();
+    }
+  }
+  showStart();
+}
+
+init();

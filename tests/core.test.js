@@ -1,0 +1,160 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { BASE_COLORS, COLORS, PALETTE_MODES, RGBA32, colorOfByte, isValidByte, shadeRgb, colorsForMode } from '../js/palette.js';
+import { quantize, nearestByte, adjust, applyTextMask, splitTiles, bytesToRgba, colorCounts, MAP } from '../js/convert.js';
+import { crc32, toBase64, fromBase64, buildFile, parseFile, joinTiles } from '../js/format.js';
+
+test('paleta má 61 barev × 4 odstíny a odpovídá hře', () => {
+  assert.equal(BASE_COLORS.length, 61);
+  assert.deepEqual(BASE_COLORS.map((c) => c[0]), Array.from({ length: 61 }, (_, i) => i + 1));
+  assert.equal(COLORS.length, 244);
+  // GRASS 0x7FB238: odstín 0 = ×180/255 celočíselně, jako MapColor.calculateRGBColor
+  assert.deepEqual(shadeRgb(127, 178, 56, 0), [89, 125, 39]);
+  assert.deepEqual(colorOfByte(1 * 4 + 2).rgb, [127, 178, 56]);
+  assert.deepEqual(colorOfByte(61 * 4 + 3).rgb, [67, 88, 79]);
+  assert.equal(colorsForMode('all').length, 244);
+  assert.equal(colorsForMode('staircase').length, 183);
+  assert.equal(colorsForMode('flat').length, 61);
+});
+
+test('platné bajty: 0–3 průhledné, 4–247 barvy, víc ne', () => {
+  for (const b of [0, 1, 2, 3, 4, 247]) assert.ok(isValidByte(b), String(b));
+  for (const b of [248, 255, -1, 1.5, 256]) assert.ok(!isValidByte(b), String(b));
+});
+
+test('barva z palety se převede sama na sebe (ve všech režimech, kde je povolená)', () => {
+  for (const [mode, { shades }] of Object.entries(PALETTE_MODES)) {
+    for (const c of COLORS) {
+      if (!shades.includes(c.shade)) continue;
+      const got = nearestByte(mode, ...c.rgb);
+      // dvě barvy palety se můžou trefit do stejného RGB, pak stačí stejná barva
+      assert.deepEqual(colorOfByte(got).rgb, c.rgb, `${mode} ${c.key} ${c.shade}`);
+    }
+  }
+});
+
+test('převod vrací jen povolené odstíny a průhlednost', () => {
+  const w = 64, h = 32;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    rgba[i * 4] = (i * 37) & 255; rgba[i * 4 + 1] = (i * 91) & 255; rgba[i * 4 + 2] = (i * 13) & 255;
+    rgba[i * 4 + 3] = i % 17 === 0 ? 0 : 255;
+  }
+  for (const mode of Object.keys(PALETTE_MODES)) {
+    for (const dither of ['none', 'floyd', 'atkinson', 'bayer']) {
+      const out = quantize(rgba, w, h, { mode, dither, strength: 0.8 });
+      for (let i = 0; i < out.length; i++) {
+        if (i % 17 === 0) { assert.equal(out[i], 0); continue; }
+        const c = colorOfByte(out[i]);
+        assert.ok(c, `${mode}/${dither}: bajt ${out[i]}`);
+        assert.ok(PALETTE_MODES[mode].shades.includes(c.shade), `${mode}/${dither}: odstín ${c.shade}`);
+      }
+      // stejný vstup = stejný výsledek
+      assert.deepEqual(quantize(rgba, w, h, { mode, dither, strength: 0.8 }), out);
+    }
+  }
+});
+
+test('úpravy s nulami obrázek nemění', () => {
+  const a = Uint8ClampedArray.from([10, 200, 30, 255, 0, 0, 0, 255]);
+  assert.deepEqual(adjust(Uint8ClampedArray.from(a), {}), a);
+  const b = adjust(Uint8ClampedArray.from(a), { saturation: -100 });
+  assert.equal(b[0], b[1]);
+  assert.equal(b[1], b[2]);
+});
+
+test('nápis: písmena v barvě textu, kolem nich obrys', () => {
+  const w = 5, h = 5;
+  const bytes = new Uint8Array(w * h).fill(8);
+  const mask = new Uint8Array(w * h);
+  mask[12] = 1; // střed
+  applyTextMask(bytes, w, h, mask, 116, 32, 1);
+  assert.equal(bytes[12], 116);
+  for (const i of [6, 7, 8, 11, 13, 16, 17, 18]) assert.equal(bytes[i], 32);
+  for (const i of [0, 4, 20, 24, 2, 10]) assert.equal(bytes[i], 8);
+});
+
+test('rozdělení na mapy jde po řádcích a sedí body', () => {
+  const columns = 2, rows = 2, width = columns * MAP;
+  const bytes = new Uint8Array(width * rows * MAP);
+  for (let y = 0; y < rows * MAP; y++) for (let x = 0; x < width; x++) bytes[y * width + x] = 4 + ((x >= MAP) + 2 * (y >= MAP)) * 4;
+  const tiles = splitTiles(bytes, columns, rows);
+  assert.deepEqual(tiles.map((t) => [t.col, t.row, t.colors[0]]), [[0, 0, 4], [1, 0, 8], [0, 1, 12], [1, 1, 16]]);
+  assert.deepEqual(joinTiles(tiles, columns, rows), bytes);
+});
+
+test('crc32 a base64', () => {
+  assert.equal(crc32(new TextEncoder().encode('123456789')), 'cbf43926');
+  const b = Uint8Array.from({ length: 300 }, (_, i) => i & 255);
+  assert.deepEqual(fromBase64(toBase64(b)), b);
+});
+
+test('soubor jde uložit, přečíst a odhalí poškození', () => {
+  const columns = 2, rows = 1;
+  const bytes = new Uint8Array(columns * rows * MAP * MAP).map((_, i) => 4 + (i % 240));
+  const file = buildFile({
+    title: 'Test', item: { name: 'Vánoce 2026', nameColor: 'gold', lore: ['Pro: Někdo', ''] },
+    player: ' Hrac_1 ', columns, rows, bytes, project: { settings: { a: 1 } }, createdAt: '2026-12-09T00:00:00Z',
+  });
+  assert.equal(file.maps.length, 2);
+  assert.deepEqual(file.item.lore, ['Pro: Někdo']);
+  assert.equal(file.player, 'Hrac_1');
+  const back = parseFile(JSON.parse(JSON.stringify(file)));
+  assert.deepEqual(joinTiles(back.maps, columns, rows), bytes);
+  assert.deepEqual(back.project, { settings: { a: 1 } });
+
+  const broken = JSON.parse(JSON.stringify(file));
+  const raw = fromBase64(broken.maps[1].colors); raw[5] ^= 4; broken.maps[1].colors = toBase64(raw);
+  assert.throws(() => parseFile(broken), /kontrolní součet/);
+  const short = JSON.parse(JSON.stringify(file)); short.maps.pop();
+  assert.throws(() => parseFile(short), /Počet map/);
+  const bad = JSON.parse(JSON.stringify(file));
+  const r2 = fromBase64(bad.maps[0].colors); r2[0] = 255; bad.maps[0].colors = toBase64(r2); bad.maps[0].crc32 = crc32(r2);
+  assert.throws(() => parseFile(bad), /barvu, kterou mapa nemá/);
+  assert.throws(() => parseFile({ format: 'jiny' }), /není MapArt/);
+});
+
+test('náhled: bajt -> RGBA, průhledné body bez alfy', () => {
+  const rgba = bytesToRgba(Uint8Array.from([0, 6]));
+  assert.deepEqual([...rgba.slice(0, 4)], [0, 0, 0, 0]);
+  assert.deepEqual([...rgba.slice(4, 8)], [127, 178, 56, 255]);
+  assert.equal(RGBA32[6] >>> 24, 255);
+  assert.deepEqual([...colorCounts(Uint8Array.from([0, 6, 6, 9]))], [[6, 2], [9, 1]]);
+});
+
+test('pixelové písmo: česká písmena mají vlastní tvar a text sedí do masky', async () => {
+  const { glyph, pixelTextMask } = await import('../js/pixelfont.js');
+  for (const ch of 'áčďéěíňóřšťúůýžÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ') {
+    const g = glyph(ch);
+    const base = glyph(ch.normalize('NFD')[0]);
+    assert.ok(g.px.length > base.px.length, `${ch} má mít značku navíc`);
+    assert.ok(g.px.every(([x]) => x >= 0 && x < g.w), `${ch} nesmí přečnívat`);
+  }
+  // neznámý znak se ukáže jako otazník, znak s jinou diakritikou jako písmeno bez ní
+  assert.deepEqual(glyph('€'), glyph('?'));
+  assert.deepEqual(glyph('ä'), glyph('a'));
+  for (const text of ['Ahoj!', 'Šťastné\nVánoce', 'jj ♥ 2026', 'Ůj']) {
+    for (const scale of [1, 3]) {
+      const m = pixelTextMask(text, scale);
+      assert.equal(m.mask.length, m.w * m.h);
+      assert.ok(m.mask.some(Boolean));
+      // nic se neořízlo: počet bodů = součet bodů glyfů × scale²
+      const glyphs = [...text.replace(/\n/g, '')].reduce((n, ch) => n + glyph(ch).px.length, 0);
+      assert.equal(m.mask.reduce((a, b) => a + b, 0), glyphs * scale * scale, `${text} ×${scale}`);
+    }
+  }
+});
+
+test('obrys a stín kolem písmen', async () => {
+  const { paintText, dilate, shiftMask } = await import('../js/convert.js');
+  const w = 6, h = 6;
+  const mask = new Uint8Array(w * h);
+  mask[2 * w + 2] = 1;
+  assert.equal(dilate(mask, w, h, 2).reduce((a, b) => a + b, 0), 25);
+  assert.equal(shiftMask(mask, w, h, 1, 1)[3 * w + 3], 1);
+  const bytes = new Uint8Array(w * h).fill(8);
+  paintText(bytes, w, h, mask, 34, 'shadow', 118, 1);
+  assert.equal(bytes[2 * w + 2], 34);
+  assert.equal(bytes[3 * w + 3], 118);
+  assert.equal(bytes[1 * w + 1], 8);
+});
