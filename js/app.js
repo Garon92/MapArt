@@ -2107,8 +2107,8 @@ $('#share').addEventListener('click', async () => {
 });
 $('#download-top').addEventListener('click', exportFile);
 
-$('#export-png').addEventListener('click', async () => {
-  if (!result) return;
+/** Obrázek map zvětšený celými násobky (ostré body) na nejvýš 2048 bodů. */
+async function pngBlob() {
   await fresh();
   const { W, H } = result;
   const k = Math.max(1, Math.floor(2048 / Math.max(W, H)));
@@ -2120,7 +2120,28 @@ $('#export-png').addEventListener('click', async () => {
   const x = c.getContext('2d');
   x.imageSmoothingEnabled = false;
   x.drawImage(src, 0, 0, W * k, H * k);
-  c.toBlob((blob) => blob && download(blob, `${baseName()}.png`), 'image/png');
+  return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG se nepovedl.'))), 'image/png'));
+}
+
+$('#export-png').addEventListener('click', async () => {
+  if (!result) return;
+  download(await pngBlob(), `${baseName()}.png`);
+});
+
+// Kopírování do schránky, ať jde obrázek rovnou vložit do zprávy. Safari chce položku hned při kliknutí,
+// proto dostane slib obrázku, ne hotový obrázek.
+const canCopy = Boolean(navigator.clipboard?.write && 'ClipboardItem' in window);
+$('#copy-png').hidden = !canCopy;
+// některé vestavěné prohlížeče schránku zakazují úplně, tam tlačítko nemá smysl (Safari dotaz nezná, to nevadí)
+if (canCopy) navigator.permissions?.query({ name: 'clipboard-write' }).then((p) => { if (p.state === 'denied') $('#copy-png').hidden = true; }, () => {});
+$('#copy-png').addEventListener('click', async () => {
+  if (!result) return;
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob() })]);
+    toast(`Obrázek je ve schránce. Vlož ho třeba do zprávy (${MAC ? '⌘V' : 'Ctrl+V'}).`);
+  } catch {
+    toast('Do schránky to nešlo. Stáhni obrázek jako PNG.', { error: true });
+  }
 });
 
 // ---------- otevření ----------

@@ -17,7 +17,7 @@ Plánovač obrázků na mapy do Minecraftu. Vložíš obrázek a uvidíš přesn
 - **Kreslení po bodech:** tužka, guma, výplň souvislé plochy a kapátko. Štětec má 1 až 16 bodů a jde kreslit i průhlednou barvou. Úpravy leží ve vrstvě nad obrázkem, guma vrací body z obrázku. Od zvětšení 6× se ukáže mřížka bodů. Při kreslení Ctrl + kolečko přibližuje pohled a mezerník s tažením ho posouvá.
 - **Náhled:** ukazuje přesně body map, takže co je v náhledu, to je v souboru. Přepíná se na pohled na zeď z rámečků a na předlohu pro srovnání. Na zdi je jedna kostka přesně jedna mapa a průhlednými body prosvitne rámeček (březový okraj a hnědé pozadí) jako ve hře, nebo zeď, když se zapnou neviditelné rámečky. Při najetí myší ukáže barvu bodu a blok, ze kterého se dá postavit.
 - **Předmět ve hře:** název mapy, jeho barva a popisek pod názvem. Náhled ukazuje, jak bude vypadat ve hře.
-- **Stažení:** soubor `.mapart.json`, popsaný níže, a obrázek PNG. Soubor jde zase otevřít a pokračovat v úpravách. Kde to prohlížeč umí (iPad, iPhone, Safari), jde soubor tlačítkem Poslat rovnou sdílet do Discordu nebo zpráv.
+- **Stažení:** soubor `.mapart.json`, popsaný níže, a obrázek PNG (ten jde i zkopírovat do schránky a vložit rovnou do zprávy). Soubor jde zase otevřít a pokračovat v úpravách. Kde to prohlížeč umí (iPad, iPhone, Safari), jde soubor tlačítkem Poslat rovnou sdílet do Discordu nebo zpráv.
 - **Použité barvy:** seznam ukáže, kolik bodů má která barva. Najetím se barva v náhledu zvýrazní, kliknutím se z obrázku vyřadí a nahradí nejbližší jinou. Přepínač Bloky na stavbu spočítá bloky ve stacích a shulkerech pro stavbu v survivalu.
 - **Pohodlí:** zpět a znovu (Ctrl+Z), Ctrl+S stáhne soubor, klávesy 1, 2, 3 přepínají náhled a +, − a 0 přiblížení. Nástroje mají klávesy V, B, E, G, I a štětec [ a ]. Otevření jiného souboru jde vrátit. Tmavý režim. Rozdělaná práce se drží v prohlížeči, stejně jako sbalené části panelu. Nápověda s postupem, zkratkami a tipy je pod otazníkem v záhlaví (nebo klávesa ?).
 
@@ -57,10 +57,10 @@ Do zamčené mapy hra nic nedokreslí. Popisek pod názvem v survivalu nikdo nez
 | Soubor | Co dělá |
 | --- | --- |
 | `js/palette.js` | 61 barev map a jejich 4 odstíny |
-| `js/convert.js` | úpravy obrázku, převod na barvy map, rozptyl, nápisy a dělení na mapy |
+| `js/convert.js` | úpravy obrázku, odstranění pozadí, převod na barvy map, rozptyl, nápisy a dělení na mapy |
 | `js/projects.js` | seznam rozdělaných map v prohlížeči (IndexedDB) |
 | `js/skin.js` | postavička ze skinu: přední pohled na hlavu nebo postavu, hledání skinu podle jména |
-| `js/worker.js` | převod barev ve vlastním vlákně, u velkých obrázků se stránka nesekne |
+| `js/worker.js` | doostření, úpravy barev a převod barev ve vlastním vlákně, u velkých obrázků se stránka nesekne |
 | `js/paint.js` | vrstva ručních úprav: uložení do běhů, čára a souvislá plocha |
 | `js/format.js` | soubor `.mapart.json`: zápis, kontrola a CRC-32 |
 | `js/pixelfont.js` | pixelové písmo 5 × 7 s českou diakritikou |

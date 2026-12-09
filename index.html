@@ -10,6 +10,11 @@
   <meta property="og:title" content="MapArt: obrázek na mapy do Minecraftu">
   <meta property="og:description" content="Přesný náhled v barvách mapy, nápisy, rámečky na zdi a soubor, ze kterého jdou mapy vyrobit.">
   <meta property="og:url" content="https://garon92.github.io/MapArt/">
+  <meta property="og:image" content="https://garon92.github.io/MapArt/assets/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Krajina převedená na barvy map a pověšená na zdi, vedle název MapArt">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#eef0e6">
   <script>
     // Nastaví motiv před prvním vykreslením, ať tmavá stránka neblikne světle. Viz js/app.js.
@@ -67,6 +72,8 @@
     })();
   </script>
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icon-180.png">
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="preload" href="fonts/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/app.css">
 </head>
@@ -287,7 +294,10 @@
         <summary>Stáhnout</summary>
         <button class="btn primary wide" type="button" id="export">Stáhnout soubor .mapart.json</button>
         <button class="btn wide" type="button" id="share" hidden>Poslat soubor…</button>
-        <button class="btn wide" type="button" id="export-png">Stáhnout obrázek PNG</button>
+        <div class="row two export-img">
+          <button class="btn" type="button" id="export-png" title="Obrázek map pro ukázku, třeba do zprávy. Mapy se z něj nevyrábí.">Stáhnout PNG</button>
+          <button class="btn" type="button" id="copy-png" hidden title="Obrázek map do schránky, pak ho jde vložit do zprávy">Kopírovat obrázek</button>
+        </div>
         <p class="hint">Soubor obsahuje přesné barvy každé mapy. Kdo spravuje server, z něj vyrobí mapy a dá ti je do inventáře. Stejný soubor jde zase otevřít a pokračovat v úpravách.</p>
       </details>
 
