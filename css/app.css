@@ -108,7 +108,7 @@ button { cursor: pointer; }
 .template.wide { grid-column: span 2; }
 .template { display: grid; justify-items: center; gap: 6px; padding: 8px 8px 7px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-weight: 650; font-size: 13px; transition: border-color .15s, transform .15s; }
 .template:hover { border-color: var(--accent); transform: translateY(-2px); }
-.template canvas { width: 100%; height: auto; image-rendering: pixelated; border-radius: 3px; box-shadow: 0 1px 3px rgb(0 0 0 / .2); }
+.template canvas { height: 80px; width: auto; max-width: 100%; object-fit: contain; image-rendering: pixelated; border-radius: 3px; box-shadow: 0 1px 3px rgb(0 0 0 / .2); } /* stejná výška, ať popisky sedí v řadě */
 .recent-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); gap: 10px; text-align: left; }
 .recent-item { position: relative; }
 .recent-open { display: grid; gap: 2px; width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); text-align: left; transition: border-color .15s, transform .15s; }
@@ -293,7 +293,7 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 #exclude-reset { margin-top: 10px; }
 
 /* Hláška */
-.toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none; z-index: 60; max-width: min(92vw, 520px); padding: 10px 16px; border-radius: 12px; background: var(--ink); color: var(--paper); font-weight: 600; box-shadow: var(--shadow); transition: opacity .2s, transform .2s; }
+.toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none; z-index: 60; width: max-content; max-width: min(92vw, 520px); padding: 10px 16px; border-radius: 12px; background: var(--ink); color: var(--paper); font-weight: 600; box-shadow: var(--shadow); transition: opacity .2s, transform .2s; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast.has-action.show { pointer-events: auto; }
 .toast-btn { margin-left: 14px; padding: 3px 10px; border: 1px solid currentColor; border-radius: 8px; background: transparent; color: inherit; font-weight: 700; }

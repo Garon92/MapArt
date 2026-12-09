@@ -1918,7 +1918,9 @@ function renderTooltip() {
     return d;
   };
   const n = state.columns * state.rows;
-  const parts = [line(state.item.name.trim() || 'Mapa', TEXT_COLORS[state.item.nameColor], 'name')];
+  // bez vlastního názvu nástroj jméno nenastaví, ve hře zůstane obyčejná bílá „Mapa“
+  const name = state.item.name.trim();
+  const parts = [line(name || 'Mapa', name ? TEXT_COLORS[state.item.nameColor] : TEXT_COLORS.white, 'name')];
   for (const l of loreLines()) parts.push(line(l, TEXT_COLORS.gray));
   if (n > 1) parts.push(line(`Díl 1/${n} · řádek 1, sloupec 1`, TEXT_COLORS.dark_gray));
   el.replaceChildren(...parts);
@@ -2127,7 +2129,7 @@ async function exportFile() {
   if (!result) return;
   download(await exportBlob(), `${baseName()}.mapart.json`);
   const n = state.columns * state.rows;
-  toast(`Staženo: ${n} ${plural(n, 'mapa', 'mapy', 'map')} v souboru ${baseName()}.mapart.json`);
+  toast(`Staženo: ${baseName()}.mapart.json (${n} ${plural(n, 'mapa', 'mapy', 'map')}). Teď ho pošli správci serveru.`);
 }
 $('#export').addEventListener('click', exportFile);
 
