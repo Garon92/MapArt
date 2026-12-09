@@ -43,10 +43,11 @@ let state = defaults();
 let source = null;   // { id, url, name, img, w, h, mips }
 let sourceIds = 0;
 let fontsVersion = 0;
-let dirty = null;    // tah tužkou: body změněné od posledního snímku { x0, y0, x1, y1 }
+let dirty = null;    // tah tužkou nebo posun nápisu: body změněné od posledního snímku { x0, y0, x1, y1 }
 let strokeQueued = false;
 let img = null;      // převedený obrázek bez nápisů: { key, W, H, bytes, orig } (nápisy se kreslí zvlášť, převod je pomalý)
-let base = null;     // výsledek bez ručních úprav: { key, W, H, bytes, orig, boxes }
+let base = null;     // výsledek bez ručních úprav: { key, W, H, bytes, orig, boxes } (+ from, texts, fonts pro patchTexts)
+let composeLater = 0; // odložené složení po překreslení nápisu (patchTexts)
 const paintLayer = new Uint8Array(LAYER * LAYER); // 0 = bez úpravy, 1 = průhledná, jinak barva
 let paintCount = 0;
 let tool = 'move';
@@ -432,6 +433,7 @@ function render() {
   const ik = imageKey();
   // změnily se jen nápisy: obrázek pod nimi je hotový, převádět ho znovu není potřeba
   if (img && img.key === ik) {
+    if (patchTexts(key)) return;
     base = withTexts(img, state);
     compose();
     return;
@@ -473,7 +475,7 @@ function finishJob({ id, bytes, rgba }) {
 
 /** Počká, až náhled odpovídá aktuálnímu stavu (před stažením). */
 /** Je náhled hotový podle současného nastavení? */
-const isFresh = () => Boolean(!job && result && base && base.key === baseKey());
+const isFresh = () => Boolean(!job && result && base && base.key === baseKey() && !composeLater);
 
 function fresh() {
   if (isFresh()) return Promise.resolve();
@@ -497,8 +499,10 @@ function modeMap() {
 
 function compose() {
   dirty = null;
+  clearTimeout(composeLater);
+  composeLater = 0;
   const { W, H } = base;
-  const bytes = Uint8Array.from(base.bytes);
+  const bytes = base.bytes.slice();
   if (paintCount) {
     const mm = modeMap();
     for (let y = 0; y < H; y++) {
@@ -584,38 +588,113 @@ function finishImage(st, { W, H, rgba, bg, bgRgb }, bytes) {
 function withTexts(im, st) {
   const { W, H } = im;
   const key = `${im.key}|${fontsVersion}|${JSON.stringify(st.texts)}`;
-  if (!st.texts.length) return { key, W, H, bytes: im.bytes, orig: im.orig, boxes: [] };
-  const bytes = Uint8Array.from(im.bytes);
+  // from, texts a fonts potřebuje patchTexts: pozná podle nich, co se od složení změnilo
+  const info = { key, W, H, from: im, texts: st.texts.map((t) => JSON.stringify(t)), fonts: fontsVersion };
+  if (!st.texts.length) return { ...info, bytes: im.bytes, orig: im.orig, boxes: [] };
+  const bytes = im.bytes.slice();
   const orig = im.orig.slice();
   const boxes = [];
   for (const t of st.texts) {
     const m = textMask(t, W, H);
     boxes.push(m?.box ?? null);
-    if (!m?.box) continue;
-    // obrys, stín i podklad sahají nejvýš o šířku okraje a dva body dál než písmena
-    const pad = t.effect === 'none' ? 0 : (t.effectSize ?? 1) + 2;
-    const x0 = Math.max(0, m.box.x0 - pad), y0 = Math.max(0, m.box.y0 - pad);
-    const w = Math.min(W, m.box.x1 + pad) - x0, h = Math.min(H, m.box.y1 + pad) - y0;
-    const local = new Uint8Array(w * h);
-    for (let y = m.box.y0; y < m.box.y1; y++) {
-      for (let x = m.box.x0; x < m.box.x1; x++) {
-        if (m.mask[(y - m.oy) * m.mw + x - m.ox]) local[(y - y0) * w + x - x0] = 1;
-      }
-    }
-    const layer = new Uint8Array(w * h);
-    paintText(layer, w, h, local, inModeOf(st.mode, t.color), t.effect, inModeOf(st.mode, t.effectColor), t.effectSize);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const v = layer[y * w + x];
-        if (!v) continue;
-        const i = (y0 + y) * W + x0 + x;
-        bytes[i] = v;
-        const [r, g, b] = colorOfByte(v).rgb;
-        orig[i * 4] = r; orig[i * 4 + 1] = g; orig[i * 4 + 2] = b; orig[i * 4 + 3] = 255;
-      }
+    if (m?.box) stampText(t, m, st.mode, W, H, bytes, orig);
+  }
+  return { ...info, bytes, orig, boxes };
+}
+
+// obrys, stín i podklad sahají nejvýš o šířku okraje a dva body dál než písmena
+const textPad = (t) => (t.effect === 'none' ? 0 : (t.effectSize ?? 1) + 2);
+
+/** Nakreslí nápis (jeho masku m) do bajtů a barev předlohy; clip = jen tenhle obdélník. */
+function stampText(t, m, mode, W, H, bytes, orig, clip) {
+  const pad = textPad(t);
+  const x0 = Math.max(0, m.box.x0 - pad), y0 = Math.max(0, m.box.y0 - pad);
+  const w = Math.min(W, m.box.x1 + pad) - x0, h = Math.min(H, m.box.y1 + pad) - y0;
+  const local = new Uint8Array(w * h);
+  for (let y = m.box.y0; y < m.box.y1; y++) {
+    for (let x = m.box.x0; x < m.box.x1; x++) {
+      if (m.mask[(y - m.oy) * m.mw + x - m.ox]) local[(y - y0) * w + x - x0] = 1;
     }
   }
-  return { key, W, H, bytes, orig, boxes };
+  const layer = new Uint8Array(w * h);
+  paintText(layer, w, h, local, inModeOf(mode, t.color), t.effect, inModeOf(mode, t.effectColor), t.effectSize);
+  const cx0 = Math.max(x0, clip ? clip.x0 : 0), cy0 = Math.max(y0, clip ? clip.y0 : 0);
+  const cx1 = Math.min(x0 + w, clip ? clip.x1 : W), cy1 = Math.min(y0 + h, clip ? clip.y1 : H);
+  for (let y = cy0; y < cy1; y++) {
+    for (let x = cx0; x < cx1; x++) {
+      const v = layer[(y - y0) * w + x - x0];
+      if (!v) continue;
+      const i = y * W + x;
+      bytes[i] = v;
+      const [r, g, b] = colorOfByte(v).rgb;
+      orig[i * 4] = r; orig[i * 4 + 1] = g; orig[i * 4 + 2] = b; orig[i * 4 + 3] = 255;
+    }
+  }
+}
+
+/**
+ * Změnily se jen nápisy (posun, přepsání, barva) a jejich počet zůstal: překreslí se jen místo,
+ * kde byly a kde jsou teď, i na velké mapě je to hned. Počty barev, seznam barev a popisek
+ * se dopočítají po chvilce klidu (nebo hned, když na výsledek někdo čeká). Vrací false, když to nejde.
+ */
+function patchTexts(key) {
+  if (!base?.texts || base.from !== img || base.fonts !== fontsVersion || !result || result.W !== base.W || result.H !== base.H) return false;
+  const cur = state.texts;
+  if (!cur.length || cur.length !== base.texts.length) return false;
+  const { W, H, bytes, orig } = base;
+  const texts = cur.map((t) => JSON.stringify(t));
+  const boxes = base.boxes.slice();
+  const masks = [];
+  let x0 = W, y0 = H, x1 = 0, y1 = 0;
+  const grow = (b, pad) => {
+    if (!b) return;
+    x0 = Math.min(x0, b.x0 - pad); y0 = Math.min(y0, b.y0 - pad);
+    x1 = Math.max(x1, b.x1 + pad); y1 = Math.max(y1, b.y1 + pad);
+  };
+  for (let j = 0; j < cur.length; j++) {
+    if (texts[j] === base.texts[j]) continue;
+    grow(boxes[j], textPad(JSON.parse(base.texts[j]))); // kde byl
+    masks[j] = textMask(cur[j], W, H);
+    boxes[j] = masks[j]?.box ?? null;
+    grow(boxes[j], textPad(cur[j])); // kde je teď
+  }
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(W, x1); y1 = Math.min(H, y1);
+  if (x0 < x1 && y0 < y1) {
+    // to místo znovu z obrázku bez nápisů a do něj všechny nápisy, které tam sahají, ve stejném pořadí
+    for (let y = y0; y < y1; y++) {
+      bytes.set(img.bytes.subarray(y * W + x0, y * W + x1), y * W + x0);
+      orig.set(img.orig.subarray((y * W + x0) * 4, (y * W + x1) * 4), (y * W + x0) * 4);
+    }
+    const clip = { x0, y0, x1, y1 };
+    for (let j = 0; j < cur.length; j++) {
+      const b = boxes[j];
+      const pad = b ? textPad(cur[j]) : 0;
+      if (!b || b.x1 + pad <= x0 || b.x0 - pad >= x1 || b.y1 + pad <= y0 || b.y0 - pad >= y1) continue;
+      stampText(cur[j], masks[j] ?? textMask(cur[j], W, H), state.mode, W, H, bytes, orig, clip);
+    }
+    dirty = dirty ? { x0: Math.min(dirty.x0, x0), y0: Math.min(dirty.y0, y0), x1: Math.max(dirty.x1, x1), y1: Math.max(dirty.y1, y1) } : clip;
+  }
+  Object.assign(base, { key, texts, boxes });
+  result.boxes = boxes;
+  drawStroke(); // přenese změněné místo do výsledku (i s ručními úpravami) a do náhledu
+  moveSelection();
+  clearTimeout(composeLater);
+  composeLater = setTimeout(() => { if (result) compose(); }, waiters.length ? 0 : 300); // result = null: mezitím nová mapa
+  return true;
+}
+
+/** Rámeček vybraného nápisu na nové místo (bez překreslení celé vrstvy nad náhledem). */
+function moveSelection() {
+  if (view === 'frames' || view === 'compare') return; // tady se výběr neukazuje
+  const box = selected >= 0 ? result.boxes[selected] : null;
+  const rect = $('#overlay .sel');
+  if (!box !== !rect) { layoutView(); return; } // rámeček má přibýt nebo zmizet
+  if (!box) return;
+  const p = 2 / viewScale;
+  rect.setAttribute('x', box.x0 - p);
+  rect.setAttribute('y', box.y0 - p);
+  rect.setAttribute('width', box.x1 - box.x0 + 2 * p);
+  rect.setAttribute('height', box.y1 - box.y0 + 2 * p);
 }
 
 /** Celý základ najednou, bez vlákna (malé obrázky, náhledy šablon). */
