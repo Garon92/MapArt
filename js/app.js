@@ -6,6 +6,7 @@ import { pixelTextMask } from './pixelfont.js';
 import { LAYER, encodeLayer, decodeLayer, line, region } from './paint.js';
 import { frontView, looksSlim, findSkin } from './skin.js';
 import * as store from './store.js';
+import * as projects from './projects.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
@@ -53,6 +54,7 @@ let selected = -1;
 let opened = false;     // uživatel už něco otevřel, uložená práce ho nesmí přepsat
 let highlight = -1;     // barva zvýrazněná v náhledu (najetím na seznam barev)
 let listMode = 'colors';
+let projectId = projects.newId(); // pod tímhle se mapa ukládá do seznamu rozdělaných
 
 // ---------- kontrola uložených dat ----------
 const num = (v, min, max, def) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def);
@@ -981,7 +983,140 @@ function changed() {
 
 function scheduleSave() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => store.set('state', state), 400);
+  saveTimer = setTimeout(saveNow, 400);
+}
+
+function saveNow() {
+  clearTimeout(saveTimer);
+  store.set('state', state);
+  scheduleArchive();
+}
+
+// ---------- rozdělané mapy ----------
+let archiveTimer = 0;
+function scheduleArchive() {
+  clearTimeout(archiveTimer);
+  archiveTimer = setTimeout(archiveNow, 1200);
+}
+
+/** Uloží rozdělanou mapu do seznamu na úvodní stránce (s náhledem). */
+async function archiveNow() {
+  clearTimeout(archiveTimer);
+  if ($('#viewer').hidden) return;
+  const id = projectId;
+  const data = { state: snapshot(), source: source ? { url: source.url, name: source.name } : null };
+  await fresh();
+  if (id !== projectId) return;
+  await projects.save({ id, title: projectTitle(), updated: Date.now(), columns: state.columns, rows: state.rows, thumb: makeThumb() }, data);
+}
+
+function projectTitle() {
+  const clean = (t) => t.replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (state.item.name.trim()) return clean(state.item.name);
+  const skin = /^skin-(.+)\.png$/.exec(source?.name ?? '')?.[1];
+  if (skin) return `Postavička ${skin}`;
+  const text = clean(state.texts.map((t) => clean(t.text)).filter((t) => /\p{L}{2}/u.test(t) && t !== 'Jméno').join(' · '));
+  const file = source && !/^(vlozeny-obrazek|mapy ze souboru)\./.test(source.name) ? clean(source.name.replace(/\.[a-z0-9]+$/i, '')) : '';
+  return file || text || (source ? 'Obrázek' : 'Bez názvu');
+}
+
+function makeThumb() {
+  if (!result) return null;
+  const { W, H, rgba } = result;
+  const k = Math.min(1, 256 / Math.max(W, H));
+  const full = document.createElement('canvas');
+  full.width = W; full.height = H;
+  full.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba), W, H), 0, 0);
+  if (k === 1) return full.toDataURL('image/png');
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
+  const x = c.getContext('2d');
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(full, 0, 0, c.width, c.height);
+  return c.toDataURL('image/png');
+}
+
+function setProject(id) {
+  projectId = id;
+  store.set('projectId', id);
+}
+
+const whenFmt = new Intl.DateTimeFormat('cs-CZ', { hour: 'numeric', minute: '2-digit' });
+function fmtWhen(ts) {
+  const d = new Date(ts), now = new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 864e5);
+  if (diff === 0) return `dnes ${whenFmt.format(d)}`;
+  if (diff === 1) return `včera ${whenFmt.format(d)}`;
+  return d.getFullYear() === now.getFullYear() ? `${d.getDate()}. ${d.getMonth() + 1}.` : `${d.getDate()}. ${d.getMonth() + 1}. ${d.getFullYear()}`;
+}
+
+async function renderProjects() {
+  const all = (await projects.list()).filter((p) => p.id !== projectId || $('#viewer').hidden);
+  const box = $('#recent-list');
+  box.replaceChildren(...all.map((p) => {
+    const item = document.createElement('div');
+    item.className = 'recent-item';
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'recent-open';
+    const thumb = document.createElement('span');
+    thumb.className = 'recent-thumb';
+    if (p.thumb) {
+      const img = document.createElement('img');
+      img.src = p.thumb;
+      img.alt = '';
+      thumb.append(img);
+    }
+    const title = document.createElement('strong');
+    title.textContent = p.title;
+    const meta = document.createElement('small');
+    const maps = p.columns * p.rows;
+    meta.textContent = `${fmtWhen(p.updated)} · ${maps} ${maps === 1 ? 'mapa' : maps < 5 ? 'mapy' : 'map'}`;
+    open.append(thumb, title, meta);
+    open.addEventListener('click', () => openArchived(p.id));
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'icon-btn recent-del';
+    del.textContent = '✕';
+    del.title = 'Smazat';
+    del.setAttribute('aria-label', `Smazat ${p.title}`);
+    del.addEventListener('click', async () => {
+      const gone = await projects.remove(p.id);
+      renderProjects();
+      if (gone) toast(`Smazáno: ${p.title}`, { action: { label: 'Vrátit', run: () => projects.save(gone.meta, gone.data).then(renderProjects) } });
+    });
+    item.append(open, del);
+    return item;
+  }));
+  $('#recent').hidden = !all.length;
+}
+
+async function openArchived(id) {
+  const data = await projects.load(id);
+  if (!data) {
+    toast('Tuhle mapu se nepodařilo načíst.', { error: true });
+    renderProjects();
+    return;
+  }
+  try {
+    opened = true;
+    const src = data.source?.url ? await loadSource(data.source.url, data.source.name) : null;
+    setState(sanitize(JSON.parse(data.state)));
+    source = src;
+    setProject(id);
+    if (src) store.set('source', { url: src.url, name: src.name });
+    else store.del('source');
+    selected = -1;
+    autoView = true;
+    showEditor();
+    syncPanel();
+    render();
+    resetHistory();
+    saveNow();
+  } catch {
+    toast('Obrázek této mapy se nepodařilo načíst.', { error: true });
+  }
 }
 
 function restore(s) {
@@ -1681,15 +1816,16 @@ $('#export-png').addEventListener('click', async () => {
 /** Co je rozdělané, ať jde otevření jiného souboru vrátit. */
 function stash() {
   commit();
-  return $('#viewer').hidden ? null : { state: snapshot(), source };
+  return $('#viewer').hidden ? null : { state: snapshot(), source, projectId };
 }
 
 function unstash(prev) {
+  if (prev.projectId) setProject(prev.projectId);
   source = prev.source;
   setState(sanitize(JSON.parse(prev.state)));
   if (source) store.set('source', { url: source.url, name: source.name });
   else store.del('source');
-  store.set('state', state);
+  saveNow();
   selected = -1;
   autoView = true;
   showEditor();
@@ -1709,6 +1845,10 @@ async function openProject(file) {
   }
   const parsed = parseFile(data);
   const prev = stash();
+  if (prev) {
+    await archiveNow();
+    setProject(projects.newId());
+  }
   const settings = parsed.project?.settings;
   const src = parsed.project?.source;
   if (settings) {
@@ -1732,7 +1872,7 @@ async function openProject(file) {
   syncPanel();
   render();
   resetHistory();
-  store.set('state', state);
+  saveNow();
   toast(`Otevřeno: ${parsed.title || file.name}`, undoAction(prev));
 }
 
@@ -1750,7 +1890,7 @@ async function openImage(file) {
   syncPanel();
   render();
   resetHistory();
-  store.set('state', state);
+  saveNow();
   if (small) toast('Malý obrázek: zapnul jsem ostré pixely a vypnul rozptyl barev.', undoAction(prev));
   else if (prev) toast(`Nový obrázek: ${source.name}`, undoAction(prev));
 }
@@ -1901,7 +2041,7 @@ async function useSkin(rawName, bedrock, part, label) {
   syncPanel();
   render();
   resetHistory();
-  store.set('state', state);
+  saveNow();
   toast(`Postavička hráče ${name} je načtená.${note}`, undoAction(prev));
 }
 
@@ -1974,7 +2114,7 @@ const TEMPLATES = [
     }),
   },
   {
-    id: 'blank', name: 'Prázdná mapa',
+    id: 'blank', name: 'Jen nápis',
     make: () => ({ background: PAPER, texts: [T('Ahoj!', 0.5, 3, C.black)] }),
   },
 ];
@@ -2014,7 +2154,7 @@ function startTemplate(tpl) {
   syncPanel();
   render();
   resetHistory();
-  store.set('state', state);
+  saveNow();
   toast(`Šablona ${tpl.name}: texty přepíšeš v části Nápisy, obrázek přidáš v části Obrázek.`, undoAction(prev));
   if (selected >= 0 && matchMedia('(min-width: 901px)').matches) {
     // jméno je to první, co se v šabloně mění
@@ -2025,8 +2165,11 @@ function startTemplate(tpl) {
   }
 }
 
-$('#new-btn').addEventListener('click', () => {
+$('#new-btn').addEventListener('click', async () => {
   const prev = stash();
+  await archiveNow();
+  clearTimeout(saveTimer);
+  setProject(projects.newId());
   setState(defaults());
   source = null;
   result = null;
@@ -2034,7 +2177,7 @@ $('#new-btn').addEventListener('click', () => {
   store.del('state');
   store.del('source');
   showStart();
-  toast('Začínáš znovu.', undoAction(prev));
+  toast('Začínáš novou mapu. Ta předchozí je v Rozdělaných.', undoAction(prev));
 });
 
 function showEditor() {
@@ -2048,6 +2191,7 @@ function showEditor() {
 
 function showStart() {
   renderTemplates();
+  renderProjects();
   $('#drop').hidden = false;
   $('#viewer').hidden = true;
   $('#panel').hidden = true;
@@ -2094,7 +2238,10 @@ async function init() {
   fillSelects();
   const saved = await store.get('state');
   const savedSource = await store.get('source');
+  const savedId = await store.get('projectId');
   if (opened) return;
+  if (typeof savedId === 'string') projectId = savedId;
+  else store.set('projectId', projectId);
   if (saved && (savedSource?.url || saved.texts?.length || saved.background >= 0)) {
     try {
       const restored = savedSource?.url ? await loadSource(savedSource.url, savedSource.name) : null;
@@ -2105,6 +2252,7 @@ async function init() {
       syncPanel();
       render();
       resetHistory();
+      scheduleArchive();
       return;
     } catch {
       if (opened) return;

@@ -104,6 +104,17 @@ button { cursor: pointer; }
 .template { display: grid; justify-items: center; gap: 6px; padding: 8px 8px 7px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-weight: 650; font-size: 13px; transition: border-color .15s, transform .15s; }
 .template:hover { border-color: var(--accent); transform: translateY(-2px); }
 .template canvas { width: 100%; height: auto; image-rendering: pixelated; border-radius: 3px; box-shadow: 0 1px 3px rgb(0 0 0 / .2); }
+.recent-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); gap: 10px; text-align: left; }
+.recent-item { position: relative; }
+.recent-open { display: grid; gap: 2px; width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); text-align: left; transition: border-color .15s, transform .15s; }
+.recent-open:hover { border-color: var(--accent); transform: translateY(-2px); }
+.recent-thumb { display: block; height: 92px; margin-bottom: 4px; border-radius: 6px; background: repeating-conic-gradient(var(--check-a) 0 25%, var(--check-b) 0 50%) 0 0 / 12px 12px; overflow: hidden; }
+.recent-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.recent-open strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.recent-open small { color: var(--muted); font-size: 12px; }
+.recent-del { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; background: var(--card); box-shadow: 0 1px 3px rgb(0 0 0 / .25); font-size: 12px; opacity: 0; transition: opacity .15s; }
+.recent-item:hover .recent-del, .recent-del:focus-visible { opacity: 1; }
+@media (hover: none) { .recent-del { opacity: 1; } }
 .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 24px 0 6px; padding: 0; list-style: none; counter-reset: step; text-align: left; }
 .steps li { position: relative; padding: 10px 12px 10px 40px; border-radius: 12px; background: var(--paper); font-size: 13px; color: var(--muted); counter-increment: step; }
 .steps li::before { content: counter(step); position: absolute; left: 11px; top: 10px; display: grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-weight: 800; font-size: 12px; }
