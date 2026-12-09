@@ -7,7 +7,7 @@ Plánovač obrázků na mapy do Minecraftu. Vložíš obrázek a uvidíš přesn
 ## Co to umí
 
 - **Obrázek:** vybereš ho, přetáhneš na stránku nebo vložíš ze schránky. Umí PNG, JPG, GIF, WebP i SVG (vektor zůstane ostrý i na víc mapách). Velké fotky se samy zmenší. Na fotku HEIC z iPhonu nebo soubor, který není obrázek, upozorní srozumitelnou hláškou. Jde začít i bez obrázku, jen s pozadím a nápisem.
-- **Šablony:** přání k narozeninám, vánoční přání, diplom, jmenovka a mapa jen s nápisem. Po výběru stačí přepsat jméno, obrázek jde přidat i do šablony.
+- **Šablony:** přání k narozeninám, vánoční přání, diplom, jmenovka, cedule k obchodu, výstraha „Pozor!“ a mapa jen s nápisem. Po výběru stačí přepsat jméno nebo zboží, obrázek jde přidat i do šablony.
 - **Rozdělané mapy:** každá mapa se průběžně ukládá v prohlížeči. Tlačítko Nový ji nesmaže, zůstane na úvodní stránce v seznamu s náhledem a jde kdykoli otevřít (nejvýš 20 posledních).
 - **Postavička hráče:** podle jména ve hře (Java i Bedrock) načte skin a udělá z něj hlavu nebo celou postavu bod po bodu, volitelně se jménem. V šabloně se postavička s nápisy srovná pod sebe, aby se nepřekrývaly. Jméno se pošle jen službě, která skin hledá (playerdb.co a textures.minecraft.net, u Bedrocku GeyserMC).
 - **Velikost:** 1 až 8 map na šířku i na výšku, tedy až 64 map a 1024 × 1024 bodů. Jedna mapa je 128 × 128 bodů a na zdi zabere jeden rámeček. Když obrázek tvarem nesedí, nástroj poradí počet map, se kterým se ořízne nejmíň. Upozorní i na malý obrázek, který by se na mapách rozmazal. Kolem obrázku jde přidat ohraničení v barvě mapy.

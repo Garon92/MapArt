@@ -2855,7 +2855,7 @@ function stackFigure(st, fw, fh) {
 
 // ---------- šablony ----------
 // Barvy jsou bajty mapy (id × 4 + odstín, viz js/palette.js).
-const C = { snow: 34, black: 118, sand: 10, quartz: 58, pink: 82, red: 114, gold: 122, leaves: 28, brown: 106, blue: 102, sky: 70, purple: 98 };
+const C = { snow: 34, black: 118, sand: 10, quartz: 58, pink: 82, red: 114, gold: 122, leaves: 28, brown: 106, blue: 102, sky: 70, purple: 98, oak: 54, yellow: 74, diamond: 126 };
 const T = (text, y, size, color, more = {}) => ({ text, y, size, color, effect: 'none', ...more });
 const TEMPLATES = [
   {
@@ -2884,6 +2884,21 @@ const TEMPLATES = [
     make: () => ({
       columns: 2, background: C.blue, borderWidth: 2, borderColor: C.snow,
       texts: [T('Jméno', 0.5, 6, C.snow, { effect: 'outline', effectColor: C.black })],
+    }),
+  },
+  {
+    // focus = nápis, který se po otevření šablony vybere k přepsání (jinak „Jméno“)
+    id: 'shop', name: 'Obchod', focus: 1,
+    make: () => ({
+      background: C.oak, borderWidth: 3, borderColor: C.brown,
+      texts: [T('PRODÁM', 0.18, 2, C.gold, { effect: 'outline', effectColor: C.black }), T('Mrkev', 0.49, 2, C.snow, { effect: 'outline', effectColor: C.black }), T('za 1 diamant', 0.8, 1, C.diamond, { effect: 'shadow', effectColor: C.black })],
+    }),
+  },
+  {
+    id: 'warning', name: 'Pozor', focus: 1,
+    make: () => ({
+      background: C.yellow, borderWidth: 4, borderColor: C.black,
+      texts: [T('POZOR!', 0.28, 3, C.black), T('Soukromý\npozemek', 0.68, 2, C.black)],
     }),
   },
   {
@@ -2921,7 +2936,7 @@ function startTemplate(tpl) {
   setState(templateState(tpl));
   source = null;
   store.del('source');
-  selected = state.texts.findIndex((t) => t.text === 'Jméno');
+  selected = tpl.focus ?? state.texts.findIndex((t) => t.text === 'Jméno');
   autoView = true;
   showEditor();
   syncPanel();
@@ -2930,7 +2945,7 @@ function startTemplate(tpl) {
   saveNow();
   toast(`Šablona ${tpl.name}: texty přepíšeš v části Nápisy, obrázek přidáš v části Obrázek.`, undoAction(prev));
   if (selected >= 0 && matchMedia('(min-width: 901px)').matches) {
-    // jméno je to první, co se v šabloně mění
+    // jméno (v obchodu zboží) je to první, co se v šabloně mění
     const area = $(`.text-card[data-i="${selected}"] textarea`);
     area?.focus({ preventScroll: true });
     area?.select();
