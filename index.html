@@ -93,6 +93,7 @@
           <p>Přetáhni sem obrázek, vlož ho ze schránky, nebo ho vyber. Uvidíš přesně, jak bude vypadat na mapě, doladíš detaily a stáhneš soubor, ze kterého jdou mapy vyrobit.</p>
           <div class="drop-actions">
             <button class="btn primary" id="pick-btn" type="button">Vybrat obrázek</button>
+            <button class="btn" type="button" data-skin>Postavička hráče ze skinu</button>
           </div>
           <p class="small">Všechno běží jen v prohlížeči, obrázek nikam neodchází.</p>
           <h2 class="templates-title">Nebo začni šablonou</h2>
@@ -181,7 +182,10 @@
       <details open id="image-section">
         <summary>Obrázek</summary>
         <p class="source-name" id="source-name"></p>
-        <button class="btn small" type="button" id="image-btn">Vybrat jiný obrázek</button>
+        <div class="row buttons">
+          <button class="btn small" type="button" id="image-btn">Vybrat jiný obrázek</button>
+          <button class="btn small" type="button" data-skin>Postavička hráče</button>
+        </div>
         <div id="crop-controls">
           <label class="field">Přizpůsobení
             <select id="fit">
@@ -289,6 +293,41 @@
     </form>
     <div class="picker-grid" id="picker-grid"></div>
     <p class="picker-hover" id="picker-hover">&nbsp;</p>
+  </dialog>
+
+  <dialog class="dialog" id="skin-dialog" aria-labelledby="skin-title">
+    <form method="dialog" id="skin-form">
+      <div class="dialog-head">
+        <strong id="skin-title">Postavička hráče ze skinu</strong>
+        <button class="icon-btn" type="button" data-close aria-label="Zavřít">✕</button>
+      </div>
+      <div class="dialog-body">
+        <label class="field">Jméno ve hře
+          <input type="text" id="skin-name" maxlength="32" autocomplete="off" spellcheck="false" placeholder="třeba Steve" required>
+        </label>
+        <div class="row two">
+          <div class="field">Hra
+            <div class="seg" role="group" aria-label="Hra">
+              <button type="button" data-edition="java" aria-pressed="true">Java</button>
+              <button type="button" data-edition="bedrock" aria-pressed="false">Bedrock</button>
+            </div>
+          </div>
+          <div class="field">Ukázat
+            <div class="seg" role="group" aria-label="Ukázat">
+              <button type="button" data-part="head" aria-pressed="true">Hlavu</button>
+              <button type="button" data-part="body" aria-pressed="false">Postavu</button>
+            </div>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="skin-label" checked> Pod postavičku napsat jméno</label>
+        <p class="hint">Jméno se pošle službě, která skin hledá: u Javy playerdb.co a textures.minecraft.net, u Bedrocku GeyserMC. Nic jiného nikam neodchází.</p>
+        <p class="hint warn" id="skin-error" role="alert" hidden></p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn" type="button" data-close>Zrušit</button>
+        <button class="btn primary" id="skin-go" value="ok">Načíst skin</button>
+      </div>
+    </form>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

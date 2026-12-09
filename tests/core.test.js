@@ -228,3 +228,51 @@ test('kreslení: čára nemá mezery a výplň zůstane uvnitř své barvy', asy
   assert.deepEqual(got, [0, 1, 5, 6, 10]);
   assert.equal(region(bytes, W, H, 4, 3).length, 5);   // spodní plocha: 16, 17, 18, 19 a 12
 });
+
+test('skin: hlava i postava se skládají jako ve hře', async () => {
+  const { frontView, looksSlim } = await import('../js/skin.js');
+  // skin, kde každý bod nese svou polohu: R = x, G = y, B = 1 (spodní vrstva), A podle masky
+  const make = (h, alpha = () => 255) => {
+    const data = new Uint8ClampedArray(64 * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < 64; x++) {
+      const i = (y * 64 + x) * 4;
+      data.set([x, y, 1, alpha(x, y)], i);
+    }
+    return { width: 64, height: h, data };
+  };
+  const at = (v, x, y) => [...v.data.slice((y * v.width + x) * 4, (y * v.width + x) * 4 + 4)];
+
+  // nový skin bez průhlednosti: klobouk (40, 8) překryje obličej (8, 8)
+  const full = make(64);
+  const head = frontView(full, { part: 'head' });
+  assert.deepEqual([head.width, head.height], [8, 8]);
+  assert.deepEqual(at(head, 0, 0), [40, 8, 1, 255]);
+  assert.equal(looksSlim(full), false);
+
+  // průhledná vrchní vrstva: zůstane spodní, a spodní je vždy neprůhledná
+  const clear = make(64, (x, y) => (x >= 32 && y < 16) || y >= 32 && !(y >= 48 && x >= 16 && x < 48) ? 0 : 255);
+  const face = frontView(clear, { part: 'head' });
+  assert.deepEqual(at(face, 3, 5), [11, 13, 1, 255]);
+  const body = frontView(clear, { part: 'body' });
+  assert.deepEqual([body.width, body.height], [16, 32]);
+  assert.deepEqual(at(body, 4, 0), [8, 8, 1, 255]);      // hlava
+  assert.deepEqual(at(body, 4, 8), [20, 20, 1, 255]);    // tělo
+  assert.deepEqual(at(body, 0, 8), [44, 20, 1, 255]);    // pravá ruka
+  assert.deepEqual(at(body, 12, 8), [36, 52, 1, 255]);   // levá ruka z nové části skinu
+  assert.deepEqual(at(body, 8, 20), [20, 52, 1, 255]);   // levá noha
+
+  // tenké ruce: 3 body, krajní sloupce zůstanou průhledné
+  const slim = make(64, (x, y) => (x === 54 && y === 20) || (x >= 32 && y < 16) || (y >= 32 && !(y >= 48 && x >= 16 && x < 48)) ? 0 : 255);
+  assert.equal(looksSlim(slim), true);
+  const thin = frontView(slim, { part: 'body', slim: true });
+  assert.equal(at(thin, 0, 8)[3], 0);
+  assert.deepEqual(at(thin, 1, 8), [44, 20, 1, 255]);
+  assert.deepEqual(at(thin, 14, 8), [38, 52, 1, 255]);
+  assert.equal(at(thin, 15, 8)[3], 0);
+
+  // starý skin 64 × 32: levá ruka a noha jsou zrcadlově z pravých, plný klobouk hra ignoruje
+  const old = frontView(make(32), { part: 'body' });
+  assert.deepEqual(at(old, 4, 0), [8, 8, 1, 255]);
+  assert.deepEqual(at(old, 12, 8), [47, 20, 1, 255]);
+  assert.deepEqual(at(old, 8, 20), [7, 20, 1, 255]);
+});

@@ -197,6 +197,14 @@ input[type='range'] { display: block; width: 100%; margin: 6px 0 0; accent-color
 .picker-grid button.on { outline: 2px solid var(--accent-text); outline-offset: 1px; }
 .picker-grid .none { grid-column: span 3; aspect-ratio: auto; font-size: 13px; background: var(--surface); }
 .picker-hover { margin: 0; padding: 6px 16px 12px; font-size: 13px; color: var(--muted); min-height: 1.5em; }
+.dialog { border: 1px solid var(--line); border-radius: 16px; padding: 0; background: var(--card); color: var(--ink); box-shadow: var(--shadow); width: min(460px, calc(100vw - 24px)); }
+.dialog::backdrop { background: rgb(0 0 0 / .35); }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 10px 0 18px; }
+.dialog-body { padding: 0 18px 4px; }
+.dialog-body .seg { margin-top: 4px; }
+.dialog-body input[type='text'] { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); font-weight: 500; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px 16px; }
+.dialog .btn.primary[aria-busy='true'] { opacity: .7; cursor: progress; }
 
 /* Nápisy */
 .text-card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px; margin: 8px 0 10px; background: var(--surface); }

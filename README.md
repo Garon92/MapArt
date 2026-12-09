@@ -8,6 +8,7 @@ Plánovač obrázků na mapy do Minecraftu. Vložíš obrázek a uvidíš přesn
 
 - **Obrázek:** vybereš ho, přetáhneš na stránku nebo vložíš ze schránky. Velké fotky se samy zmenší. Jde začít i bez obrázku, jen s pozadím a nápisem.
 - **Šablony:** přání k narozeninám, vánoční přání, diplom, jmenovka a prázdná mapa. Po výběru stačí přepsat jméno, obrázek jde přidat i do šablony.
+- **Postavička hráče:** podle jména ve hře (Java i Bedrock) načte skin a udělá z něj hlavu nebo celou postavu bod po bodu, volitelně se jménem. V šabloně se postavička s nápisy srovná pod sebe, aby se nepřekrývaly. Jméno se pošle jen službě, která skin hledá (playerdb.co a textures.minecraft.net, u Bedrocku GeyserMC).
 - **Velikost:** 1 až 8 map na šířku i na výšku, tedy až 64 map a 1024 × 1024 bodů. Jedna mapa je 128 × 128 bodů a na zdi zabere jeden rámeček. Když obrázek tvarem nesedí, nástroj poradí počet map, se kterým se ořízne nejmíň. Upozorní i na malý obrázek, který by se na mapách rozmazal. Kolem obrázku jde přidat ohraničení v barvě mapy.
 - **Výřez:** vyplnit celé mapy, ukázat celý obrázek, nebo roztáhnout. Obrázek se v náhledu posouvá tažením a přibližuje Ctrl + kolečkem nebo sevřením prstů. Dá se otočit i zrcadlit. Ostré pixely jsou pro pixel art. Pozadí je průhledné, nebo v barvě mapy.
 - **Barvy:** jas, kontrast a sytost. Paleta umí všech 244 barev map, nebo jen odstíny, které jdou postavit z bloků, buď do schodů, nebo naplocho. Rozptyl barev: Floyd–Steinberg, Jarvis–Judice–Ninke, Stucki, Burkes, Sierra Lite, Atkinson, mřížka Bayer 2 × 2, 4 × 4 a 8 × 8, nebo žádný. Nejbližší barva se hledá v prostoru Oklab, takže odpovídá tomu, jak barvy vidí oko.
@@ -56,6 +57,7 @@ Do zamčené mapy hra nic nedokreslí. Popisek pod názvem v survivalu nikdo nez
 | --- | --- |
 | `js/palette.js` | 61 barev map a jejich 4 odstíny |
 | `js/convert.js` | úpravy obrázku, převod na barvy map, rozptyl, nápisy a dělení na mapy |
+| `js/skin.js` | postavička ze skinu: přední pohled na hlavu nebo postavu, hledání skinu podle jména |
 | `js/worker.js` | převod barev ve vlastním vlákně, u velkých obrázků se stránka nesekne |
 | `js/paint.js` | vrstva ručních úprav: uložení do běhů, čára a souvislá plocha |
 | `js/format.js` | soubor `.mapart.json`: zápis, kontrola a CRC-32 |

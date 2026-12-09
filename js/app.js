@@ -4,6 +4,7 @@ import { MAP, DITHERS, quantize, adjust, nearestByte, bytesToRgba, paintText, co
 import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
 import { pixelTextMask } from './pixelfont.js';
 import { LAYER, encodeLayer, decodeLayer, line, region } from './paint.js';
+import { frontView, looksSlim, findSkin } from './skin.js';
 import * as store from './store.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -1798,6 +1799,146 @@ document.addEventListener('paste', (e) => {
   const blob = item.getAsFile();
   openFile(new File([blob], `vlozeny-obrazek.${(blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: blob.type }));
 });
+
+// ---------- postavička ze skinu ----------
+const skinChoice = { edition: 'java', part: 'head' };
+
+function syncSkinDialog() {
+  $$('[data-edition]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.edition === skinChoice.edition)));
+  $$('[data-part]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.part === skinChoice.part)));
+}
+
+$$('[data-skin]').forEach((b) => b.addEventListener('click', () => {
+  $('#skin-error').hidden = true;
+  syncSkinDialog();
+  $('#skin-dialog').showModal();
+  $('#skin-name').focus();
+  $('#skin-name').select();
+}));
+$$('[data-edition]').forEach((b) => b.addEventListener('click', () => { skinChoice.edition = b.dataset.edition; syncSkinDialog(); }));
+$$('[data-part]').forEach((b) => b.addEventListener('click', () => { skinChoice.part = b.dataset.part; syncSkinDialog(); }));
+$('#skin-name').addEventListener('input', (e) => {
+  // jména z Bedrocku mají na serveru s Floodgate tečku na začátku
+  if (e.target.value.startsWith('.') && skinChoice.edition !== 'bedrock') { skinChoice.edition = 'bedrock'; syncSkinDialog(); }
+});
+
+$$('#skin-dialog [data-close]').forEach((b) => b.addEventListener('click', () => $('#skin-dialog').close()));
+$('#skin-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const go = $('#skin-go');
+  if (go.getAttribute('aria-busy') === 'true') return;
+  go.setAttribute('aria-busy', 'true');
+  go.textContent = 'Hledám skin…';
+  $('#skin-error').hidden = true;
+  try {
+    await useSkin($('#skin-name').value, skinChoice.edition === 'bedrock', skinChoice.part, $('#skin-label').checked);
+    $('#skin-dialog').close();
+  } catch (err) {
+    $('#skin-error').textContent = err instanceof TypeError ? 'Služba se skiny teď neodpovídá. Zkus to za chvíli.' : err.message;
+    $('#skin-error').hidden = false;
+  } finally {
+    go.removeAttribute('aria-busy');
+    go.textContent = 'Načíst skin';
+  }
+});
+
+async function useSkin(rawName, bedrock, part, label) {
+  const name = rawName.trim().replace(/^\./, '');
+  const { url, slim } = await findSkin(name, bedrock);
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Skin se nepodařilo stáhnout. Zkus to za chvíli.');
+  const bmp = await createImageBitmap(await res.blob());
+  if (bmp.width !== 64 || (bmp.height !== 64 && bmp.height !== 32)) throw new Error('Skin má neobvyklou velikost, tenhle neumím.');
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = bmp.height;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(bmp, 0, 0);
+  const skin = { width: 64, height: bmp.height, data: x.getImageData(0, 0, 64, bmp.height).data };
+
+  // rozvržení se chystá na kopii, stav se změní až nakonec najednou
+  const prev = stash();
+  const st = prev ? sanitize(JSON.parse(prev.state)) : defaults();
+  const before = prev && /^skin-(.+)\.png$/.exec(source?.name ?? '')?.[1];
+  Object.assign(st, { fit: 'contain', rotate: 0, flip: false, pixelArt: true, dither: 'none', paint: [] });
+  if (st.background < 0) st.background = C.sky;
+  if (label) {
+    // jméno nahradí to ze šablony nebo z minulé postavičky, jinak přibude dole
+    const W = st.columns * MAP;
+    const fit = (size) => { while (size > 1 && (6 * name.length - 1) * size > W * 0.92) size--; return size; };
+    const named = st.texts.find((t) => t.text === 'Jméno' || (before && t.text === before));
+    if (named) {
+      named.text = name;
+      if (named.font === 'pixel') named.size = fit(named.size);
+    } else {
+      const size = fit(Math.max(1, Math.min(12, Math.min(st.columns, st.rows) * 2)));
+      st.texts.push({ ...newText(), text: name, size, x: 0.5, y: 0.9, color: C.snow, effect: 'outline', effectColor: C.black });
+    }
+  }
+  let view = frontView(skin, { part, slim: slim ?? looksSlim(skin) });
+  let note = '';
+  if (!stackFigure(st, view.width, view.height)) {
+    if (part === 'body' && stackFigure(st, 8, 8)) {
+      view = frontView(skin, { part: 'head' });
+      note = ' Celá postava se mezi nápisy nevešla, je tu jen hlava.';
+    } else {
+      Object.assign(st, { zoom: 0.75, offsetX: 0, offsetY: 0 });
+      note = ' Mezi nápisy není místo, postavička je pod nimi. Pomůže větší mapa nebo méně nápisů.';
+    }
+  }
+  const out = document.createElement('canvas');
+  out.width = view.width; out.height = view.height;
+  out.getContext('2d').putImageData(new ImageData(view.data, view.width, view.height), 0, 0);
+  const dataUrl = out.toDataURL('image/png');
+  const src = await loadSource(dataUrl, `skin-${name}.png`);
+
+  opened = true;
+  setState(st);
+  source = src;
+  store.set('source', { url: dataUrl, name: src.name });
+  selected = -1;
+  autoView = true;
+  showEditor();
+  syncPanel();
+  render();
+  resetHistory();
+  store.set('state', state);
+  toast(`Postavička hráče ${name} je načtená.${note}`, undoAction(prev));
+}
+
+/**
+ * Postavička a nápisy pod sebou, ať se nepřekrývají: postavička nahoře co největší
+ * v celých násobcích bodů skinu, nápisy pod ní v původním pořadí. Celek je na mapě uprostřed.
+ */
+function stackFigure(st, fw, fh) {
+  const W = st.columns * MAP, H = st.rows * MAP;
+  const m = Math.max(3, Math.round(Math.min(W, H) * 0.03));
+  const top = st.borderWidth + m, bottom = H - st.borderWidth - m;
+  const gap = Math.max(3, Math.round(H * 0.025));
+  const items = st.texts
+    .map((t) => ({ t, box: textMask(t, W, H)?.box }))
+    .filter((it) => it.box)
+    .sort((a, b) => a.box.y0 - b.box.y0)
+    .map((it) => {
+      const es = it.t.effect === 'none' ? 0 : it.t.effectSize ?? 1;
+      const padTop = it.t.effect === 'outline' ? es : 0;
+      return { ...it, padTop, h: it.box.y1 - it.box.y0 + padTop + es };
+    });
+  const textH = items.reduce((sum, it) => sum + it.h + gap, 0);
+  const k = Math.floor(Math.min((bottom - top - textH) / fh, (W - 2 * (st.borderWidth + m)) / fw));
+  const c = Math.min(W / fw, H / fh);
+  if (k < 1 || k / c < 0.05) return false;
+  let y = top + Math.floor((bottom - top - k * fh - textH) / 2);
+  st.zoom = k / c;
+  st.offsetX = 0;
+  st.offsetY = (y + (k * fh) / 2 - H / 2) / H;
+  y += k * fh + gap;
+  for (const it of items) {
+    const cy = Math.round(it.t.y * H);
+    it.t.y = (y + it.padTop - (it.box.y0 - cy)) / H;
+    y += it.h + gap;
+  }
+  return true;
+}
 
 // ---------- šablony ----------
 // Barvy jsou bajty mapy (id × 4 + odstín, viz js/palette.js).
