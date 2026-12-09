@@ -145,7 +145,15 @@ button { cursor: pointer; }
 .zoom-label:hover { background: var(--hover); }
 .icon-btn:disabled { opacity: .35; cursor: default; background: transparent; }
 .canvas-wrap { display: grid; place-items: center; overflow: auto; height: calc(100vh - var(--header) - 186px); min-height: 300px; border-radius: 10px; background-color: var(--check-b); background-image: linear-gradient(45deg, var(--check-a) 25%, transparent 25%, transparent 75%, var(--check-a) 75%), linear-gradient(45deg, var(--check-a) 25%, transparent 25%, transparent 75%, var(--check-a) 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
-.canvas-wrap.wall { background-color: var(--wall); background-image: linear-gradient(var(--wall-dark) 2px, transparent 2px), linear-gradient(90deg, var(--wall-dark) 2px, transparent 2px); background-size: 48px 48px; background-position: -1px -1px; }
+.canvas-wrap.wall {
+  --wx: var(--wall-x, 0px); --wy: var(--wall-y, 0px);
+  background-color: var(--wall);
+  background-image: linear-gradient(var(--wall-dark) 2px, transparent 2px), linear-gradient(90deg, var(--wall-dark) 2px, transparent 2px), var(--wall-tex, none);
+  background-size: var(--block, 48px) var(--block, 48px);
+  background-position: calc(var(--wx) - 1px) calc(var(--wy) - 1px), calc(var(--wx) - 1px) calc(var(--wy) - 1px), var(--wx) var(--wy);
+  background-attachment: local;
+  image-rendering: pixelated;
+}
 .canvas-box { position: relative; margin: 16px; line-height: 0; }
 .canvas-wrap { position: relative; }
 .viewer.busy .canvas-wrap::after { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: busy 0.9s linear infinite; }
@@ -158,7 +166,8 @@ button { cursor: pointer; }
 #view.pan { cursor: grab; }
 .pixel-grid { position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(to right, rgb(0 0 0 / .16) 1px, transparent 1px), linear-gradient(to bottom, rgb(0 0 0 / .16) 1px, transparent 1px); }
 #overlay .brush { fill: none; stroke: #fff; stroke-width: 1.5px; vector-effect: non-scaling-stroke; mix-blend-mode: difference; }
-.wall #view { box-shadow: 0 0 0 3px #4a3519, 0 0 0 4px rgb(0 0 0 / .35), 0 14px 30px rgb(0 0 0 / .45); }
+.wall #view { box-shadow: 0 2px 0 rgb(0 0 0 / .2), 0 10px 26px rgb(0 0 0 / .42); }
+.wall.bare #view { box-shadow: none; }
 #overlay { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
 #overlay .grid-b { stroke: rgb(0 0 0 / .45); stroke-width: 3px; vector-effect: non-scaling-stroke; }
 #overlay .grid-w { stroke: rgb(255 255 255 / .9); stroke-width: 1px; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
@@ -167,6 +176,10 @@ button { cursor: pointer; }
 #overlay .sel { fill: none; stroke: var(--accent-text); stroke-width: 2px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 body.file-over .canvas-wrap, body.file-over .drop { outline: 3px dashed var(--accent); outline-offset: -3px; }
 .info { margin: 8px 2px 0; color: var(--muted); font-size: 13px; }
+.view-foot { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; }
+.view-foot .info { flex: 1 1 auto; }
+.frames-opt { display: inline-flex; align-items: center; gap: 6px; margin: 8px 2px 0; font-size: 13px; color: var(--muted); cursor: pointer; }
+.frames-opt input { margin: 0; accent-color: var(--accent); }
 
 /* Panel */
 details { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 0 14px; }

@@ -321,7 +321,7 @@ function baseKey() {
 const ASYNC_FROM = 4 * MAP * MAP; // od 4 map
 let worker = null;
 try {
-  worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./worker.js?v=2', import.meta.url), { type: 'module' });
   worker.onerror = () => { worker = null; job = null; render(); };
   worker.onmessage = (e) => finishJob(e.data);
 } catch {
@@ -346,21 +346,22 @@ function render() {
   }
   if (job) return; // až doběhne, spočítá se nejnovější stav
   const st = structuredClone(state);
-  const prep = prepareBase(st, source);
+  const prep = prepareBase(st, source, false);
   job = { id: ++jobSeq, key, st, prep };
-  const rgba = prep.rgba.slice();
-  worker.postMessage({ id: job.id, rgba, W, H, opts: quantizeOpts(st) }, [rgba.buffer]);
+  // doostření a úpravy barev udělá vlákno a upravený obrázek vrátí
+  const filters = { sharpen: st.sharpen, brightness: st.brightness, contrast: st.contrast, saturation: st.saturation };
+  worker.postMessage({ id: job.id, rgba: prep.rgba, W, H, opts: quantizeOpts(st), filters }, [prep.rgba.buffer]);
   clearTimeout(busyTimer);
   busyTimer = setTimeout(() => $('#viewer').classList.add('busy'), 150);
 }
 
-function finishJob({ id, bytes }) {
+function finishJob({ id, bytes, rgba }) {
   if (!job || id !== job.id) return;
   const j = job;
   job = null;
   clearTimeout(busyTimer);
   $('#viewer').classList.remove('busy');
-  base = { key: j.key, ...finishBase(j.st, j.prep, bytes) };
+  base = { key: j.key, ...finishBase(j.st, { ...j.prep, rgba }, bytes) };
   compose();
   if (base.key !== baseKey()) render();
 }
@@ -409,8 +410,11 @@ function compose() {
 
 const quantizeOpts = (st) => ({ mode: st.mode, dither: st.dither, strength: st.strength / 100, exclude: st.exclude });
 
-/** Obrázek do pracovního plátna, smíchání s pozadím a úpravy barev (rychlé, potřebuje plátno). */
-function prepareBase(st, src) {
+/**
+ * Obrázek do pracovního plátna, smíchání s pozadím a úpravy barev (potřebuje plátno).
+ * Bez filtrů jen nakreslí: doostření a úpravy barev pak udělá vlákno.
+ */
+function prepareBase(st, src, filters = true) {
   const W = st.columns * MAP, H = st.rows * MAP;
   if (work.width !== W || work.height !== H) { work.width = W; work.height = H; }
   wctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -431,8 +435,10 @@ function prepareBase(st, src) {
       rgba[i + 3] = 255;
     }
   }
-  sharpen(rgba, W, H, st.sharpen);
-  adjust(rgba, st);
+  if (filters) {
+    sharpen(rgba, W, H, st.sharpen);
+    adjust(rgba, st);
+  }
   return { W, H, rgba, bg, bgRgb };
 }
 
@@ -516,9 +522,81 @@ function fmtScale(s) {
 }
 
 /** Body k vykreslení. Při zvýraznění barvy jsou ostatní body vybledlé. */
+// Rámeček s mapou ve hře: mapa zakryje celou stěnu kostky a průhlednými body prosvitne rámeček,
+// po okraji březové dřevo (1/16 kostky = 8 bodů mapy), uprostřed hnědá kůže. Textura 16 × 16 jako ve hře.
+const FRAME_TEX = (() => {
+  const tex = new Uint8ClampedArray(16 * 16 * 3);
+  let seed = 12345;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let ty = 0; ty < 16; ty++) {
+    for (let tx = 0; tx < 16; tx++) {
+      const edge = tx === 0 || ty === 0 || tx === 15 || ty === 15;
+      const [r, g, b] = edge ? [196, 178, 124] : [126, 88, 58];
+      const f = 0.9 + rnd() * 0.18;
+      const i = (ty * 16 + tx) * 3;
+      tex[i] = r * f; tex[i + 1] = g * f; tex[i + 2] = b * f;
+    }
+  }
+  return tex;
+})();
+
+// Zeď za rámečky: jemný šum 16 × 16 přes barvu zdi (barvu dává vzhled stránky), jedna kostka = jedna mapa.
+wrap.style.setProperty('--wall-tex', (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 16;
+  const x = c.getContext('2d');
+  let seed = 99;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let ty = 0; ty < 16; ty++) {
+    for (let tx = 0; tx < 16; tx++) {
+      const v = rnd() - 0.5;
+      x.fillStyle = v < 0 ? `rgb(0 0 0 / ${(-v * 0.24).toFixed(3)})` : `rgb(255 255 255 / ${(v * 0.12).toFixed(3)})`;
+      x.fillRect(tx, ty, 1, 1);
+    }
+  }
+  return `url(${c.toDataURL()})`;
+})());
+
+const FRAMES_KEY = 'mapart-frames';
+let invisibleFrames = false;
+try { invisibleFrames = localStorage.getItem(FRAMES_KEY) === 'invisible'; } catch { /* soukromé okno */ }
+$('#invisible-frames').checked = invisibleFrames;
+$('#invisible-frames').addEventListener('change', (e) => {
+  invisibleFrames = e.target.checked;
+  try { localStorage.setItem(FRAMES_KEY, invisibleFrames ? 'invisible' : 'visible'); } catch { /* nevadí */ }
+  drawView();
+});
+
+function withFrames(px, W, H) {
+  const out = px === result.rgba ? px.slice() : px;
+  for (let y = 0; y < H; y++) {
+    const row = ((y % MAP) >> 3) * 16;
+    for (let x = 0; x < W; x++) {
+      const j = (y * W + x) * 4;
+      if (out[j + 3]) continue;
+      const t = (row + ((x % MAP) >> 3)) * 3;
+      out[j] = FRAME_TEX[t]; out[j + 1] = FRAME_TEX[t + 1]; out[j + 2] = FRAME_TEX[t + 2]; out[j + 3] = 255;
+    }
+  }
+  return out;
+}
+
+/** Na zdi je jedna kostka zdi přesně jedna mapa a spáry sedí na hranách map. */
+function alignWall() {
+  const b = MAP * viewScale;
+  const box = viewCanvas.parentElement;
+  wrap.style.setProperty('--block', `${b}px`);
+  wrap.style.setProperty('--wall-x', `${box.offsetLeft % b}px`);
+  wrap.style.setProperty('--wall-y', `${box.offsetTop % b}px`);
+}
+
 function viewPixels() {
   if (view === 'original') return result.orig;
-  if (highlight < 0) return result.rgba;
+  const px = highlight < 0 ? result.rgba : highlighted();
+  return view === 'frames' && !invisibleFrames ? withFrames(px, result.W, result.H) : px;
+}
+
+function highlighted() {
   const src = result.rgba, bytes = result.bytes;
   const out = new Uint8ClampedArray(src.length);
   const [hr, hg, hb] = colorOfByte(highlight)?.rgb ?? [0, 0, 0];
@@ -552,6 +630,11 @@ function layoutView() {
   viewCanvas.style.height = `${ch}px`;
   viewCanvas.classList.toggle('smooth', viewScale < 1);
   wrap.classList.toggle('wall', view === 'frames');
+  wrap.classList.toggle('bare', invisibleFrames); // neviditelný rámeček nevrhá stín
+  if (view === 'frames') alignWall();
+  let shown = 0;
+  for (const n of result.counts.values()) shown += n;
+  $('#frames-opt').hidden = view !== 'frames' || shown === W * H; // přepínač jen když má mapa průhledná místa
   $('#zoom-label').textContent = (autoView ? 'auto · ' : '') + fmtScale(viewScale);
   drawOverlay(cw, ch);
 }
@@ -947,7 +1030,7 @@ function setViewZoom(dir) {
 $('#zoom-in').addEventListener('click', () => setViewZoom(1));
 $('#zoom-out').addEventListener('click', () => setViewZoom(-1));
 $('#zoom-label').addEventListener('click', () => { autoView = true; layoutView(); });
-new ResizeObserver(() => { if (autoView) layoutView(); }).observe(wrap);
+new ResizeObserver(() => { if (autoView) layoutView(); else if (view === 'frames' && result) alignWall(); }).observe(wrap);
 
 // ---------- historie (zpět / znovu) ----------
 let past = [];
@@ -1658,7 +1741,7 @@ function pickColor(title, current, onPick, { transparent = false } = {}) {
     b.className = 'none';
     b.textContent = 'Průhledná';
     if (cur < 0) b.classList.add('on');
-    const show = () => { hover.textContent = 'Průhledná: v rámečku na zdi bude vidět, co je za mapou.'; };
+    const show = () => { hover.textContent = 'Průhledná: v rámečku prosvitne jeho hnědé pozadí, v neviditelném rámečku zeď.'; };
     b.addEventListener('pointerenter', show);
     b.addEventListener('focus', show);
     b.addEventListener('click', () => { dlg.close(); onPick(-1); });
