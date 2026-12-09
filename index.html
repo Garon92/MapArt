@@ -118,6 +118,7 @@
           <section class="recent" id="recent" aria-labelledby="recent-title" hidden>
             <h2 class="templates-title" id="recent-title">Rozdělané mapy</h2>
             <div class="recent-list" id="recent-list"></div>
+            <button class="btn small recent-more" type="button" id="recent-more" aria-controls="recent-list" hidden>Zobrazit všechny</button>
           </section>
           <h2 class="templates-title">Nebo začni šablonou</h2>
           <div class="templates" id="templates"></div>
@@ -257,7 +258,8 @@
         <label class="field">Paleta
           <select id="mode"></select>
         </label>
-        <label class="field">Rozptyl barev
+        <div class="field">
+          <div class="field-head"><label for="dither">Rozptyl barev</label><button class="link-btn" type="button" id="dither-compare" title="Všechny druhy rozptylu vedle sebe na kousku tvého obrázku">Porovnat</button></div>
           <select id="dither">
             <optgroup label="Tečky podle chyby">
               <option value="floyd">Jemný (Floyd–Steinberg)</option>
@@ -274,7 +276,7 @@
             </optgroup>
             <option value="none">Žádný, ploché barvy</option>
           </select>
-        </label>
+        </div>
         <label class="field" id="strength-field" for="strength">Síla rozptylu <output data-for="strength" aria-hidden="true"></output>
           <input type="range" id="strength" min="0" max="100" step="1" value="85"></label>
         <p class="hint">Rozptyl skládá chybějící odstíny z teček sousedních barev. Fotkám pomůže, kresbám spíš uškodí, u kresby nebo loga se proto po otevření vypne sám. Nápisy rozptyl nemají nikdy.</p>
@@ -339,6 +341,17 @@
     <p class="picker-hover" id="picker-hover">&nbsp;</p>
   </dialog>
 
+  <dialog class="dialog wide" id="dither-dialog" aria-labelledby="dither-title">
+    <div class="dialog-head">
+      <strong id="dither-title">Porovnání rozptylu</strong>
+      <button class="icon-btn" type="button" data-close aria-label="Zavřít">✕</button>
+    </div>
+    <div class="dialog-body">
+      <p class="hint">Stejný kousek tvého obrázku s každým druhem rozptylu, zvětšený 2×: čtvereček je jeden bod mapy. Vyber ten, který se ti líbí nejvíc.</p>
+      <div class="dither-grid" id="dither-grid"></div>
+    </div>
+  </dialog>
+
   <dialog class="dialog" id="skin-dialog" aria-labelledby="skin-title">
     <form method="dialog" id="skin-form">
       <div class="dialog-head">
@@ -399,6 +412,7 @@
       <ul class="help-tips">
         <li>Mdlou fotku doladí tlačítko <em>Automaticky</em> v části Barvy. Jak moc se mapa liší od předlohy, ukáže náhled <em>Porovnat</em>.</li>
         <li>Rozptyl barev pomáhá fotkám. Kresbám, pixel artu a nápisům spíš škodí. Kresbu nebo logo aplikace pozná a rozptyl jim vypne sama.</li>
+        <li>Který rozptyl vybrat, ukáže tlačítko <em>Porovnat</em>: stejný kousek obrázku se všemi druhy vedle sebe.</li>
         <li>Jednotlivé body opravíš <em>tužkou</em> nad náhledem, barvu z mapy vezmeš <em>kapátkem</em>.</li>
       </ul>
       <h4>Nápisy</h4>

@@ -475,10 +475,10 @@ function finishJob({ id, bytes, rgba }) {
   if (base.key !== baseKey()) render();
 }
 
-/** Počká, až náhled odpovídá aktuálnímu stavu (před stažením). */
 /** Je náhled hotový podle současného nastavení? */
 const isFresh = () => Boolean(!job && result && base && base.key === baseKey() && !composeLater);
 
+/** Počká, až náhled odpovídá aktuálnímu stavu (před stažením). */
 function fresh() {
   if (isFresh()) return Promise.resolve();
   return new Promise((resolve) => {
@@ -530,13 +530,15 @@ const quantizeOpts = (st) => ({ mode: st.mode, dither: st.dither, strength: st.s
  * Obrázek do pracovního plátna, smíchání s pozadím a úpravy barev (potřebuje plátno).
  * Bez filtrů jen nakreslí: doostření a úpravy barev pak udělá vlákno.
  */
-function prepareBase(st, src, filters = true) {
+/** Obrázek na mapách před převodem barev. rect = jen výřez { x, y, w, h } (porovnání rozptylu). */
+function prepareBase(st, src, filters = true, rect = null) {
   const W = st.columns * MAP, H = st.rows * MAP;
   if (work.width !== W || work.height !== H) { work.width = W; work.height = H; }
   wctx.setTransform(1, 0, 0, 1, 0, 0);
   wctx.clearRect(0, 0, W, H);
   if (src) drawSource(W, H, st, src);
-  const rgba = wctx.getImageData(0, 0, W, H).data;
+  const { x = 0, y = 0, w = W, h = H } = rect ?? {};
+  const rgba = wctx.getImageData(x, y, w, h).data;
   const bg = st.background >= 0 ? inModeOf(st.mode, st.background) : -1;
   const bgRgb = bg >= 0 ? colorOfByte(bg).rgb : null;
   if (bgRgb) {
@@ -552,10 +554,10 @@ function prepareBase(st, src, filters = true) {
     }
   }
   if (filters) {
-    sharpen(rgba, W, H, st.sharpen);
+    sharpen(rgba, w, h, st.sharpen);
     adjust(rgba, st);
   }
-  return { W, H, rgba, bg, bgRgb };
+  return { W: w, H: h, rgba, bg, bgRgb };
 }
 
 /** Po převodu barev: pozadí a ohraničení. Nápisy kreslí withTexts. */
@@ -1570,6 +1572,7 @@ function fmtWhen(ts) {
   return d.getFullYear() === now.getFullYear() ? `${d.getDate()}. ${d.getMonth() + 1}.` : `${d.getDate()}. ${d.getMonth() + 1}. ${d.getFullYear()}`;
 }
 
+let recentAll = false; // seznam rozdělaných map rozbalený celý
 async function renderProjects() {
   const all = (await projects.list()).filter((p) => p.id !== projectId || $('#viewer').hidden);
   const box = $('#recent-list');
@@ -1609,7 +1612,19 @@ async function renderProjects() {
     return item;
   }));
   $('#recent').hidden = !all.length;
+  // vidět jsou dva řádky, ať šablony neodjedou daleko dolů; zbytek ukáže tlačítko
+  const limit = 2 * Math.max(1, Math.floor((box.clientWidth + 10) / 148));
+  [...box.children].forEach((el, i) => { el.hidden = !recentAll && i >= limit; });
+  const more = $('#recent-more');
+  more.hidden = all.length <= limit;
+  more.textContent = recentAll ? 'Zobrazit méně' : `Zobrazit všechny (${all.length})`;
+  more.setAttribute('aria-expanded', String(recentAll));
 }
+
+$('#recent-more').addEventListener('click', () => {
+  recentAll = !recentAll;
+  renderProjects();
+});
 
 async function openArchived(id) {
   const data = await projects.load(id);
@@ -1837,6 +1852,7 @@ function syncPanel() {
   $('#border-swatch').style.background = rgbCss(inMode(state.borderColor));
   $('#border-color').hidden = !state.borderWidth;
   $('#crop-controls').hidden = !source;
+  $('#dither-compare').hidden = !source; // bez obrázku rozptyl nemá na co působit
   $('#image-btn').textContent = source ? 'Vybrat jiný obrázek' : 'Přidat obrázek';
   $('#source-name').textContent = source ? source.name : 'Bez obrázku, jen pozadí a nápisy.';
   $('#item-name').value = state.item.name;
@@ -2025,6 +2041,124 @@ $('#bg-color').addEventListener('click', () => {
     changed();
   }, { preview: (b) => { state.background = b ?? was; requestRender(); } });
 });
+
+// ---------- porovnání rozptylu ----------
+// Stejný kousek obrázku se všemi druhy rozptylu vedle sebe, zvětšený 2×: vybírá se okem, ne podle názvu.
+let ditherRun = 0;
+
+/** „Jemný (Floyd–Steinberg)“ -> ['Jemný', 'Floyd–Steinberg'], „Žádný, ploché barvy“ -> ['Žádný', 'ploché barvy']. */
+function ditherLabel(text) {
+  const p = text.lastIndexOf(' (');
+  if (p > 0 && text.endsWith(')')) return [text.slice(0, p), text.slice(p + 2, -1)];
+  const c = text.indexOf(', ');
+  return c > 0 ? [text.slice(0, c), text.slice(c + 2)] : [text, ''];
+}
+
+/** Čtverec s × s, kde má převedený obrázek nejvíc různých barev (tam je rozdíl nejlíp vidět), radši mimo nápisy. */
+function ditherCrop(s) {
+  const { W, H, bytes } = img;
+  const step = Math.max(8, s >> 1);
+  const xs = [], ys = [];
+  for (let x = 0; x + s < W; x += step) xs.push(x);
+  for (let y = 0; y + s < H; y += step) ys.push(y);
+  xs.push(W - s); ys.push(H - s);
+  const boxes = base?.boxes?.filter(Boolean) ?? [];
+  const seen = new Uint8Array(256);
+  let best = null;
+  for (const y of ys) {
+    for (const x of xs) {
+      seen.fill(0);
+      let n = 0;
+      for (let yy = y; yy < y + s; yy += 2) {
+        for (let xx = x; xx < x + s; xx += 2) {
+          const b = bytes[yy * W + xx];
+          if (b > 3 && !seen[b]) { seen[b] = 1; n++; }
+        }
+      }
+      const clash = boxes.some((b) => b.x0 < x + s && b.x1 > x && b.y0 < y + s && b.y1 > y);
+      const d = Math.abs(x + s / 2 - W / 2) + Math.abs(y + s / 2 - H / 2);
+      const score = n - (clash ? 1000 : 0) - d / 1e4; // shoda: blíž ke středu
+      if (!best || score > best.score) best = { x, y, score };
+    }
+  }
+  return best;
+}
+
+/** Výřez obrázku před převodem barev (s bodem navíc kolem kvůli doostření). */
+function ditherSample(st, x0, y0, s) {
+  const W = st.columns * MAP, H = st.rows * MAP;
+  const ax = Math.max(0, x0 - 1), ay = Math.max(0, y0 - 1);
+  const w = Math.min(W, x0 + s + 1) - ax, h = Math.min(H, y0 + s + 1) - ay;
+  const prep = prepareBase(st, source, true, { x: ax, y: ay, w, h });
+  const rgba = new Uint8ClampedArray(s * s * 4);
+  for (let y = 0; y < s; y++) {
+    const from = ((y0 - ay + y) * w + (x0 - ax)) * 4;
+    rgba.set(prep.rgba.subarray(from, from + s * 4), y * s * 4);
+  }
+  return { rgba, bg: prep.bg };
+}
+
+async function openDitherCompare() {
+  const dlg = $('#dither-dialog');
+  if (dlg.open || !source) return;
+  const grid = $('#dither-grid');
+  const run = ++ditherRun;
+  grid.replaceChildren(...[...$('#dither').options].map((o) => {
+    const [name, sub] = ditherLabel(o.textContent.trim());
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'dither-tile';
+    b.dataset.d = o.value;
+    b.setAttribute('aria-pressed', String(o.value === state.dither));
+    const c = document.createElement('canvas');
+    c.width = c.height = 1;
+    const label = document.createElement('span');
+    label.textContent = name;
+    b.append(c, label);
+    if (sub) {
+      const small = document.createElement('small');
+      small.textContent = sub;
+      b.append(small);
+    }
+    b.addEventListener('click', () => {
+      dlg.close();
+      if (state.dither === o.value) return;
+      $('#dither').value = o.value;
+      $('#dither').dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    return b;
+  }));
+  dlg.showModal();
+  grid.querySelector('[aria-pressed="true"]')?.focus();
+  await fresh();
+  if (run !== ditherRun || !img) return;
+  const first = grid.querySelector('canvas');
+  const s = Math.max(16, Math.min(Math.floor(first.clientWidth / 2), img.W, img.H));
+  const at = ditherCrop(s);
+  const st = structuredClone(state);
+  const sample = ditherSample(st, at.x, at.y, s);
+  const W = st.columns * MAP, H = st.rows * MAP, bw = st.borderWidth;
+  const border = bw > 0 ? inModeOf(st.mode, st.borderColor) : -1;
+  for (const c of grid.querySelectorAll('canvas')) {
+    await new Promise((r) => setTimeout(r)); // dlaždice naskakují postupně, stránka zatím reaguje
+    if (run !== ditherRun) return;
+    const bytes = quantize(sample.rgba, s, s, { ...quantizeOpts(st), dither: c.parentElement.dataset.d });
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        const i = y * s + x, gx = at.x + x, gy = at.y + y;
+        if (border >= 0 && (gx < bw || gy < bw || gx >= W - bw || gy >= H - bw)) bytes[i] = border;
+        else if (sample.rgba[i * 4 + 3] < 128 && sample.bg >= 0) bytes[i] = sample.bg;
+      }
+    }
+    c.width = c.height = s;
+    c.style.width = c.style.height = `${s * 2}px`;
+    c.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), s, s), 0, 0);
+  }
+}
+
+$('#dither-compare').addEventListener('click', openDitherCompare);
+$('#dither-dialog [data-close]').addEventListener('click', () => $('#dither-dialog').close());
+$('#dither-dialog').addEventListener('close', () => { ditherRun++; });
 
 // ---------- nápisy ----------
 function newText() {
@@ -3171,6 +3305,7 @@ $('#new-btn').addEventListener('click', async () => {
 });
 
 function showEditor() {
+  if (!$('#drop').hidden) window.scrollTo(0, 0); // z úvodní stránky (třeba ze šablony dole) začít náhledem
   $('#drop').hidden = true;
   $('#viewer').hidden = false;
   $('#panel').hidden = false;
@@ -3182,6 +3317,9 @@ function showEditor() {
 function showStart() {
   renderTemplates();
   renderProjects();
+  peekOn = false; // náhled v rohu patří k úpravám (pozorovatel o skrytí náhledu nedá vědět)
+  peek.hidden = true;
+  window.scrollTo(0, 0);
   $('#drop').hidden = false;
   $('#viewer').hidden = true;
   $('#panel').hidden = true;
