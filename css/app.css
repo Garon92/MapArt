@@ -256,6 +256,9 @@ input[type='range'] { display: block; width: 100%; margin: 6px 0 0; accent-color
 .keys td { padding: 5px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 .keys td:first-child { width: 46%; padding-right: 12px; white-space: nowrap; color: var(--muted); }
 .keys tr:last-child td { border-bottom: 0; }
+.keys th { padding: 14px 0 4px; border-bottom: 1px solid var(--line-strong); text-align: left; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.keys tbody:first-child th { padding-top: 2px; }
+.dialog.help h4 { margin: 12px 0 3px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 6px; background: var(--surface); color: var(--ink); font: 600 12px/1.5 'Figtree', system-ui, sans-serif; text-align: center; }
 .help-btn { font-weight: 800; font-size: 16px; }
 @media (max-width: 520px) { .keys td:first-child { white-space: normal; width: 42%; } }

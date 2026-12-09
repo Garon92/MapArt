@@ -19,7 +19,7 @@ Plánovač obrázků na mapy do Minecraftu. Vložíš obrázek a uvidíš přesn
 - **Předmět ve hře:** název mapy, jeho barva a popisek pod názvem. Náhled ukazuje, jak bude vypadat ve hře.
 - **Stažení:** soubor `.mapart.json`, popsaný níže, a obrázek PNG (na počítači jde i zkopírovat do schránky a vložit rovnou do zprávy, na telefonu a tabletu poslat přes sdílení, třeba do fotek). Soubor jde zase otevřít a pokračovat v úpravách. Kde to prohlížeč umí (iPad, iPhone, Safari), jde soubor tlačítkem Poslat rovnou sdílet do Discordu nebo zpráv.
 - **Použité barvy:** seznam ukáže, kolik bodů má která barva. Najetím se barva v náhledu zvýrazní, kliknutím se z obrázku vyřadí a nahradí nejbližší jinou. Přepínač Bloky na stavbu spočítá bloky ve stacích a shulkerech pro stavbu v survivalu.
-- **Pohodlí:** zpět a znovu (Ctrl+Z), Ctrl+S stáhne soubor, klávesy 1, 2, 3 přepínají náhled a +, − a 0 přiblížení. Nástroje mají klávesy V, B, E, G, I a štětec [ a ]. Otevření jiného souboru jde vrátit. Tmavý režim. Rozdělaná práce se drží v prohlížeči, stejně jako sbalené části panelu. Nápověda s postupem, zkratkami a tipy je pod otazníkem v záhlaví (nebo klávesa ?).
+- **Pohodlí:** zpět a znovu (Ctrl+Z), Ctrl+S stáhne soubor, klávesy 1 až 4 přepínají náhled a +, − a 0 přiblížení. Nástroje mají klávesy V, B, E, G, I a štětec [ a ]. Vybraný nápis smaže Delete (hláška ho umí vrátit), Esc výběr zruší. Otevření jiného souboru jde vrátit. Tmavý režim. Rozdělaná práce se drží v prohlížeči, stejně jako sbalené části panelu. Nápověda s postupem, zkratkami a tipy je pod otazníkem v záhlaví (nebo klávesa ?).
 
 ## Soubor .mapart.json
 

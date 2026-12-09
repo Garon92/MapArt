@@ -1084,6 +1084,25 @@ $('#paint-clear').addEventListener('click', () => {
 });
 
 viewCanvas.addEventListener('keydown', (e) => {
+  // vybraný nápis: Delete ho smaže (hláška ho umí vrátit), Esc výběr zruší
+  if (selected >= 0 && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'Delete' || e.key === 'Backspace' || e.key === 'Escape')) {
+    e.preventDefault();
+    const i = selected;
+    select(-1);
+    if (e.key === 'Escape') return;
+    const [gone] = state.texts.splice(i, 1);
+    renderTextCards();
+    requestRender();
+    changed();
+    toast(`Nápis „${gone.text.split('\n')[0].slice(0, 24) || 'bez textu'}“ je smazaný.`, { action: { label: 'Vrátit', run: () => {
+      state.texts.splice(Math.min(i, state.texts.length), 0, gone);
+      selected = Math.min(i, state.texts.length - 1);
+      renderTextCards();
+      requestRender();
+      changed();
+    } } });
+    return;
+  }
   const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (!d || !result) return;
   e.preventDefault();
@@ -2528,6 +2547,7 @@ $$('#skin-dialog [data-close]').forEach((b) => b.addEventListener('click', () =>
 // ---------- nápověda ----------
 const MAC = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || navigator.platform || '');
 if (MAC) $$('kbd[data-mod]').forEach((k) => { k.textContent = '⌘'; });
+if (MAC) $$('kbd[data-del]').forEach((k) => { k.textContent = '⌫'; k.title = 'Delete'; });
 function openHelp() {
   if (document.querySelector('dialog[open]')) return;
   $('#help-dialog').showModal();
