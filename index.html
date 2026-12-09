@@ -154,7 +154,7 @@
     </section>
 
     <aside class="panel" id="panel" hidden>
-      <details open>
+      <details open id="size-section">
         <summary>Velikost</summary>
         <div class="row two">
           <label>Mapy na šířku
@@ -212,7 +212,7 @@
         </div>
       </details>
 
-      <details open>
+      <details open id="adjust-section">
         <summary>Barvy</summary>
         <label class="field">Jas <output data-for="brightness"></output>
           <input type="range" id="brightness" min="-100" max="100" step="1" value="0"></label>
@@ -220,6 +220,8 @@
           <input type="range" id="contrast" min="-100" max="100" step="1" value="0"></label>
         <label class="field">Sytost <output data-for="saturation"></output>
           <input type="range" id="saturation" min="-100" max="100" step="1" value="0"></label>
+        <label class="field">Ostrost <output data-for="sharpen"></output>
+          <input type="range" id="sharpen" min="0" max="100" step="1" value="0"></label>
         <label class="field">Paleta
           <select id="mode"></select>
         </label>
@@ -247,14 +249,14 @@
         <p class="hint">Nejtmavší odstín z bloků postavit nejde, do mapy ho ale nástroj zapíše bez problému.</p>
       </details>
 
-      <details open>
+      <details open id="texts-section">
         <summary>Nápisy</summary>
         <div id="texts"></div>
         <p class="hint">Nápis vyber kliknutím a táhni ho v náhledu, šipkami ho posuneš o jeden bod (se Shiftem o osm).</p>
         <button class="btn small" type="button" id="add-text">+ Přidat nápis</button>
       </details>
 
-      <details open>
+      <details open id="item-section">
         <summary>Předmět ve hře</summary>
         <label class="field">Název mapy
           <input type="text" id="item-name" maxlength="50" placeholder="Třeba Vánoce 2026"></label>
@@ -268,9 +270,10 @@
         <p class="hint">Popisek nejde v survivalu přidat ani změnit, takže mapu nikdo nepadělá. Více map dostane do popisku i to, kam patří.</p>
       </details>
 
-      <details open class="export">
+      <details open class="export" id="export-section">
         <summary>Stáhnout</summary>
         <button class="btn primary wide" type="button" id="export">Stáhnout soubor .mapart.json</button>
+        <button class="btn wide" type="button" id="share" hidden>Poslat soubor…</button>
         <button class="btn wide" type="button" id="export-png">Stáhnout obrázek PNG</button>
         <p class="hint">Soubor obsahuje přesné barvy každé mapy. Kdo spravuje server, z něj vyrobí mapy a dá ti je do inventáře. Stejný soubor jde zase otevřít a pokračovat v úpravách.</p>
       </details>
@@ -361,7 +364,8 @@
           <tr><td><kbd>Mezerník</kbd> + tažení</td><td>Posun pohledu při kreslení</td></tr>
           <tr><td>Šipky, se <kbd>Shift</kbd> o 8</td><td>Posun vybraného nápisu nebo obrázku o bod (klikni nejdřív do náhledu)</td></tr>
           <tr><td><kbd data-mod>Ctrl</kbd> + kolečko</td><td>Přiblížení obrázku, při kreslení přiblížení pohledu</td></tr>
-          <tr><td>Dvojklik</td><td>Obrázek zpátky na výchozí výřez</td></tr>
+          <tr><td>Dvojklik do náhledu</td><td>Obrázek zpátky na výchozí výřez</td></tr>
+          <tr><td>Dvojklik na posuvník</td><td>Výchozí hodnota (jas, kontrast, sytost, ostrost)</td></tr>
           <tr><td><kbd>?</kbd></td><td>Tahle nápověda</td></tr>
         </tbody>
       </table>
@@ -371,6 +375,7 @@
         <li class="touch-only">Obrázek v náhledu posuneš tažením prstem a přiblížíš sevřením dvou prstů.</li>
         <li>Víc map znamená víc detailů, ale i víc rámečků na zdi. Na fotku stačí 2 × 2, na nápis jedna.</li>
         <li>Rozptyl barev pomáhá fotkám. Kresbám, pixel artu a nápisům spíš škodí.</li>
+        <li>Zmenšená fotka bývá rozmazaná, posuvník <em>Ostrost</em> jí vrátí detaily.</li>
         <li>Nápis přes fotku je čitelnější s obrysem nebo s podkladem.</li>
         <li>Stažený soubor jde kdykoli znovu otevřít a upravit přes <em>Otevřít soubor</em>.</li>
       </ul>

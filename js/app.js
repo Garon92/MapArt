@@ -1,6 +1,6 @@
 // MapArt: obrázek na mapy do Minecraftu. Všechno běží v prohlížeči, obrázek nikam neodchází.
 import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, colorOfByte } from './palette.js';
-import { MAP, DITHERS, quantize, adjust, nearestByte, bytesToRgba, paintText, colorCounts } from './convert.js';
+import { MAP, DITHERS, quantize, adjust, sharpen, nearestByte, bytesToRgba, paintText, colorCounts } from './convert.js';
 import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
 import { pixelTextMask } from './pixelfont.js';
 import { LAYER, encodeLayer, decodeLayer, line, region } from './paint.js';
@@ -27,7 +27,7 @@ function defaults() {
   return {
     columns: 1, rows: 1, background: -1, borderWidth: 0, borderColor: BLACK,
     fit: 'cover', zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, pixelArt: false,
-    brightness: 0, contrast: 0, saturation: 0,
+    brightness: 0, contrast: 0, saturation: 0, sharpen: 0,
     mode: 'all', dither: 'floyd', strength: 85, exclude: [],
     texts: [],
     paint: [],     // ruční úpravy bodů: běhy [y, x, délka, barva, …], barva 1 = průhledná
@@ -78,6 +78,7 @@ function sanitize(raw) {
     flip: raw.flip === true,
     pixelArt: raw.pixelArt === true,
     brightness: int(raw.brightness, -100, 100, 0),
+    sharpen: int(raw.sharpen, 0, 100, 0),
     contrast: int(raw.contrast, -100, 100, 0),
     saturation: int(raw.saturation, -100, 100, 0),
     mode: oneOf(raw.mode, Object.keys(PALETTE_MODES), 'all'),
@@ -426,6 +427,7 @@ function prepareBase(st, src) {
       rgba[i + 3] = 255;
     }
   }
+  sharpen(rgba, W, H, st.sharpen);
   adjust(rgba, st);
   return { W, H, rgba, bg, bgRgb };
 }
@@ -1272,6 +1274,8 @@ function syncPanel() {
   }
   $('#strength').value = state.strength;
   setOutput('strength', `${state.strength} %`);
+  $('#sharpen').value = state.sharpen;
+  setOutput('sharpen', `${state.sharpen} %`);
   $('#mode').value = state.mode;
   $('#dither').value = state.dither;
   $('#strength-field').hidden = state.dither === 'none';
@@ -1355,13 +1359,21 @@ $('#center').addEventListener('click', () => {
 });
 $('#pixel-art').addEventListener('change', (e) => { state.pixelArt = e.target.checked; requestRender(); changed(); });
 
-for (const id of ['brightness', 'contrast', 'saturation', 'strength']) {
-  $(`#${id}`).addEventListener('input', (e) => {
+const SLIDER_DEFAULTS = { brightness: 0, contrast: 0, saturation: 0, sharpen: 0, strength: 85 };
+for (const id of Object.keys(SLIDER_DEFAULTS)) {
+  const input = $(`#${id}`);
+  input.addEventListener('input', (e) => {
     state[id] = Number(e.target.value);
-    setOutput(id, id === 'strength' ? `${state[id]} %` : signed(state[id]));
+    setOutput(id, id === 'strength' || id === 'sharpen' ? `${state[id]} %` : signed(state[id]));
     requestRender();
     changed();
   });
+  // dvojklik vrátí výchozí hodnotu
+  input.addEventListener('dblclick', () => {
+    input.value = SLIDER_DEFAULTS[id];
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  input.title = 'Dvojklik vrátí výchozí hodnotu';
 }
 $('#mode').addEventListener('change', (e) => { state.mode = e.target.value; syncPanel(); requestRender(); changed(); });
 $('#dither').addEventListener('change', (e) => {
@@ -1726,6 +1738,17 @@ function updateColorList() {
   if (focused) $(`[data-byte="${focused}"]`, list)?.focus();
 }
 
+// sbalené a rozbalené části panelu si prohlížeč pamatuje
+const SECTIONS_KEY = 'mapart-sections';
+const sectionMemory = () => { try { return JSON.parse(localStorage.getItem(SECTIONS_KEY) || '{}'); } catch { return {}; } };
+for (const d of $$('#panel > details[id]')) {
+  const open = sectionMemory()[d.id];
+  if (typeof open === 'boolean') d.open = open;
+  d.addEventListener('toggle', () => {
+    try { localStorage.setItem(SECTIONS_KEY, JSON.stringify({ ...sectionMemory(), [d.id]: d.open })); } catch { /* bez paměti */ }
+  });
+}
+
 $('#colors-section').addEventListener('toggle', () => {
   if (!$('#colors-section').open) setHighlight(-1);
   updateColorList();
@@ -1780,8 +1803,8 @@ function baseName() {
   return slug(state.item.name || (source?.name ?? '').replace(/\.[a-z0-9]+$/i, '') || 'mapart');
 }
 
-async function exportFile() {
-  if (!result) return;
+/** Hotový soubor s mapami a s projektem, ať jde zase otevřít. */
+async function exportBlob() {
   await fresh();
   commit();
   const file = buildFile({
@@ -1794,11 +1817,35 @@ async function exportFile() {
     project: { settings: state, source: source ? { name: source.name, url: source.url } : null },
     app: 'MapArt https://garon92.github.io/MapArt/',
   });
-  download(new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' }), `${baseName()}.mapart.json`);
+  return new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' });
+}
+
+async function exportFile() {
+  if (!result) return;
+  download(await exportBlob(), `${baseName()}.mapart.json`);
   const n = state.columns * state.rows;
   toast(`Staženo: ${n} ${plural(n, 'mapa', 'mapy', 'map')} v souboru ${baseName()}.mapart.json`);
 }
 $('#export').addEventListener('click', exportFile);
+
+// Poslat soubor rovnou do jiné aplikace (Discord, zprávy…) přes sdílení v systému.
+// Jen tam, kde prohlížeč umí sdílet soubory .json, jinak tlačítko zůstane skryté.
+const shareProbe = () => new File(['{}'], 'mapa.mapart.json', { type: 'application/json' });
+let canShareFiles = false;
+try { canShareFiles = !!navigator.share && !!navigator.canShare?.({ files: [shareProbe()] }); } catch { canShareFiles = false; }
+$('#share').hidden = !canShareFiles;
+$('#share').addEventListener('click', async () => {
+  if (!result) return;
+  const name = `${baseName()}.mapart.json`;
+  const file = new File([await exportBlob()], name, { type: 'application/json' });
+  try {
+    await navigator.share({ files: [file], title: state.item.name.trim() || 'Mapy do Minecraftu' });
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+    download(file, name);
+    toast('Poslat se nepovedlo, soubor jsem místo toho stáhl.');
+  }
+});
 $('#download-top').addEventListener('click', exportFile);
 
 $('#export-png').addEventListener('click', async () => {

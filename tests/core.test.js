@@ -297,3 +297,18 @@ test('podklad pod nápisem: obdélník s okrajem a seříznutými rohy, písmena
   for (const b of bytes) if (b === 34) plate++;
   assert.equal(plate, 6 * 5 - 4 - 2);                   // 6 × 5 bodů bez rohů a bez písmen
 });
+
+test('ostrost: rovná plocha zůstane, hrana zesílí, průhledné body se nepočítají', async () => {
+  const { sharpen } = await import('../js/convert.js');
+  const W = 4, H = 1;
+  const img = (vals, alpha = [255, 255, 255, 255]) => new Uint8ClampedArray(vals.flatMap((v, i) => [v, v, v, alpha[i]]));
+  assert.deepEqual([...sharpen(img([90, 90, 90, 90]), W, H, 100)], [...img([90, 90, 90, 90])]);
+  const edge = sharpen(img([50, 50, 150, 150]), W, H, 100);
+  assert.ok(edge[4] < 50 && edge[8] > 150, `hrana ${edge[4]} / ${edge[8]}`);
+  assert.equal(edge[0], 50);                            // krajní bod má okolí stejné
+  // průhledný soused se do průměru nepočítá: bod vedle něj zůstane
+  const holes = sharpen(img([0, 120, 120, 120], [0, 255, 255, 255]), W, H, 100);
+  assert.equal(holes[4], 120);
+  assert.equal(holes[3], 0);
+  assert.deepEqual([...sharpen(img([50, 50, 150, 150]), W, H, 0)], [...img([50, 50, 150, 150])]);
+});

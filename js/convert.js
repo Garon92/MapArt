@@ -111,6 +111,40 @@ function clamp(v) {
   return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
 }
 
+/**
+ * Doostření neostrou maskou: bod + síla × (bod − vážený průměr okolí 3 × 3).
+ * Průhledné body se do průměru nepočítají a samy zůstanou, jak jsou.
+ * @param {number} amount 0 až 100 (100 = rozdíl od okolí dvakrát zesílený)
+ */
+export function sharpen(rgba, width, height, amount) {
+  if (!amount) return rgba;
+  const k = amount / 50;
+  const src = rgba.slice();
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (!src[i + 3]) continue;
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const yy = y + dy;
+        if (yy < 0 || yy >= height) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx;
+          if (xx < 0 || xx >= width) continue;
+          const j = (yy * width + xx) * 4;
+          if (!src[j + 3]) continue;
+          const w = (dx ? 1 : 2) * (dy ? 1 : 2);
+          r += src[j] * w; g += src[j + 1] * w; b += src[j + 2] * w; n += w;
+        }
+      }
+      rgba[i] = clamp(src[i] + k * (src[i] - r / n));
+      rgba[i + 1] = clamp(src[i + 1] + k * (src[i + 1] - g / n));
+      rgba[i + 2] = clamp(src[i + 2] + k * (src[i + 2] - b / n));
+    }
+  }
+  return rgba;
+}
+
 // ---------- převod na bajty mapy ----------
 /** Rozptyl chyby: komu se pošle kolik chyby (dx, dy, váha / div). */
 export const KERNELS = {
