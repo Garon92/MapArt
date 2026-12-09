@@ -75,7 +75,18 @@
   <link rel="apple-touch-icon" href="assets/icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="preload" href="fonts/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/figtree-latin-ext-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/app.css">
+  <!-- všechny moduly hned, ne až po stažení app.js (na pomalém mobilu to je o vlnu dřív); hlídá test -->
+  <link rel="modulepreload" href="js/app.js">
+  <link rel="modulepreload" href="js/palette.js">
+  <link rel="modulepreload" href="js/convert.js">
+  <link rel="modulepreload" href="js/format.js">
+  <link rel="modulepreload" href="js/pixelfont.js">
+  <link rel="modulepreload" href="js/paint.js">
+  <link rel="modulepreload" href="js/skin.js">
+  <link rel="modulepreload" href="js/store.js">
+  <link rel="modulepreload" href="js/projects.js">
 </head>
 <body>
   <header class="top">

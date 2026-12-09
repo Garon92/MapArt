@@ -407,3 +407,20 @@ test('kresba má pár barev, fotka s přechodem a šumem stovky', () => {
   // skoro celé průhledné se poznat nedá
   assert.equal(topColorShare(new Uint8ClampedArray(64 * 4)), 0);
 });
+
+test('stránka přednačítá všechny moduly, které app.js potřebuje', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const root = new URL('../', import.meta.url);
+  const html = await readFile(new URL('index.html', root), 'utf8');
+  const preloaded = new Set([...html.matchAll(/<link rel="modulepreload" href="js\/([\w-]+\.js)">/g)].map((m) => m[1]));
+  const needed = new Set();
+  const walk = async (name) => {
+    if (needed.has(name)) return;
+    needed.add(name);
+    const code = await readFile(new URL(`js/${name}`, root), 'utf8');
+    for (const m of code.matchAll(/^import [^;]*? from '\.\/([\w-]+\.js)';/gm)) await walk(m[1]);
+  };
+  await walk('app.js');
+  assert.ok(needed.size > 5);
+  assert.deepEqual([...preloaded].sort(), [...needed].sort());
+});
