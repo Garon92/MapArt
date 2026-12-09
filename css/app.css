@@ -238,6 +238,11 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 .text-card .row.buttons { justify-content: flex-start; }
 .btn.danger { color: #b3261e; margin-left: auto; }
 :root[data-theme='dark'] .btn.danger { color: #ff8a80; }
+.align-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.row-label { font-size: 13px; font-weight: 600; color: var(--muted); }
+.mini-seg { padding: 2px; border-radius: 9px; }
+.mini-seg button { display: grid; place-items: center; padding: 4px 8px; border-radius: 7px; }
+.mini-seg svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .mini-select { min-height: 32px; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); font-size: 14px; font-weight: 600; }
 .stepper.mini { display: inline-flex; margin-top: 0; }
 .stepper.mini button { width: 28px; height: 30px; font-size: 16px; }

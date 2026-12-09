@@ -298,6 +298,25 @@ test('podklad pod nápisem: obdélník s okrajem a seříznutými rohy, písmena
   assert.equal(plate, 6 * 5 - 4 - 2);                   // 6 × 5 bodů bez rohů a bez písmen
 });
 
+test('zarovnání řádků pixelového písma: vlevo začínají, vpravo končí na stejném sloupci', async () => {
+  const { pixelTextMask } = await import('../js/pixelfont.js');
+  const edges = (m) => {
+    // první a poslední sloupec s inkoustem pro horní a dolní polovinu (dva řádky)
+    const band = (y0, y1) => {
+      let lo = m.w, hi = -1;
+      for (let y = y0; y < y1; y++) for (let x = 0; x < m.w; x++) if (m.mask[y * m.w + x]) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
+      return [lo, hi];
+    };
+    return [band(0, Math.floor(m.h / 2)), band(Math.floor(m.h / 2), m.h)];
+  };
+  const [l1, l2] = edges(pixelTextMask('HI\nHHHH', 1, 'left'));
+  assert.equal(l1[0], l2[0]);
+  const [r1, r2] = edges(pixelTextMask('HI\nHHHH', 1, 'right'));
+  assert.equal(r1[1], r2[1]);
+  const [c1, c2] = edges(pixelTextMask('HI\nHHHH', 1));
+  assert.ok(c1[0] > c2[0] && c1[1] < c2[1]);           // na střed: kratší řádek uvnitř delšího
+});
+
 test('ostrost: rovná plocha zůstane, hrana zesílí, průhledné body se nepočítají', async () => {
   const { sharpen } = await import('../js/convert.js');
   const W = 4, H = 1;

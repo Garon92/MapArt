@@ -172,7 +172,7 @@ function kern(prev, ch) {
   return prev && prev !== ' ' && (ch === 'j' || ch === 'ȷ') && !DESCENDERS.has(prev) ? 1 : 0;
 }
 
-export function pixelTextMask(text, scale = 1) {
+export function pixelTextMask(text, scale = 1, align = 'center') {
   const lines = String(text).split('\n');
   const widths = lines.map((line) => {
     const chars = [...line];
@@ -183,7 +183,7 @@ export function pixelTextMask(text, scale = 1) {
   const w = w0 * scale, h = h0 * scale;
   const mask = new Uint8Array(w * h);
   lines.forEach((line, li) => {
-    let x = Math.floor((w0 - widths[li]) / 2);
+    let x = align === 'left' ? 0 : align === 'right' ? w0 - widths[li] : Math.floor((w0 - widths[li]) / 2);
     const top = li * LINE + TOP;
     let prev = '';
     for (const ch of line) {

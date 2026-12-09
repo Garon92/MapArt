@@ -122,6 +122,7 @@ function sanitizeText(t) {
     effect: oneOf(t?.effect, Object.keys(EFFECTS), 'outline'),
     effectColor: paletteByte(t?.effectColor, BLACK),
     effectSize: int(t?.effectSize, 1, 6, 1),
+    align: oneOf(t?.align, ['left', 'center', 'right'], 'center'),
   };
 }
 
@@ -254,7 +255,7 @@ function textMask(t, W, H) {
   const cx = Math.round(t.x * W), cy = Math.round(t.y * H);
   const mask = new Uint8Array(W * H);
   if (t.font === 'pixel') {
-    const m = pixelTextMask(t.text, t.size);
+    const m = pixelTextMask(t.text, t.size, t.align);
     const left = cx - Math.floor(m.w / 2);
     const top = cy - Math.floor(m.capBlock / 2) - m.capTop;
     for (let y = 0; y < m.h; y++) {
@@ -274,14 +275,17 @@ function textMask(t, W, H) {
     if (textCanvas.width !== W || textCanvas.height !== H) { textCanvas.width = W; textCanvas.height = H; }
     tctx.clearRect(0, 0, W, H);
     tctx.font = css;
-    tctx.textAlign = 'center';
+    tctx.textAlign = t.align ?? 'center';
     tctx.textBaseline = 'alphabetic';
     tctx.fillStyle = '#000';
     const lines = t.text.split('\n');
     const cap = tctx.measureText('H').actualBoundingBoxAscent || t.size * 0.7;
     const lh = Math.round(t.size * 1.2);
     let base = Math.round(cy - ((lines.length - 1) * lh + cap) / 2 + cap);
-    for (const line of lines) { tctx.fillText(line, cx, base); base += lh; }
+    // zarovnání řádků uvnitř bloku, blok sám zůstane na svém místě
+    const half = t.align === 'left' || t.align === 'right' ? Math.max(...lines.map((l) => tctx.measureText(l).width)) / 2 : 0;
+    const ax = t.align === 'left' ? cx - half : t.align === 'right' ? cx + half : cx;
+    for (const line of lines) { tctx.fillText(line, ax, base); base += lh; }
     const a = tctx.getImageData(0, 0, W, H).data;
     for (let i = 0; i < mask.length; i++) if (a[i * 4 + 3] >= 128) mask[i] = 1;
   }
@@ -1360,6 +1364,63 @@ $('#center').addEventListener('click', () => {
 $('#pixel-art').addEventListener('change', (e) => { state.pixelArt = e.target.checked; requestRender(); changed(); });
 
 const SLIDER_DEFAULTS = { brightness: 0, contrast: 0, saturation: 0, sharpen: 0, strength: 85 };
+
+/**
+ * Automatické doladění fotky: tmavé a světlé tóny roztáhne na celý rozsah (2. a 98. percentil jasu),
+ * střed posune doprostřed, mdlé fotce přidá sytost a zmenšené fotce ostrost.
+ */
+function autoAdjust() {
+  const st = { ...JSON.parse(snapshot()), brightness: 0, contrast: 0, saturation: 0, sharpen: 0 };
+  const { W, H, rgba } = prepareBase(st, source);
+  const hist = new Uint32Array(256);
+  let n = 0, sat = 0;
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (rgba[i + 3] < 128) continue;
+    const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+    hist[Math.round(0.299 * r + 0.587 * g + 0.114 * b)]++;
+    const mx = Math.max(r, g, b);
+    sat += mx ? (mx - Math.min(r, g, b)) / mx : 0;
+    n++;
+  }
+  if (n < 16) return null;
+  const pct = (p) => {
+    let acc = 0;
+    for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= n * p) return v; }
+    return 255;
+  };
+  const lo = pct(0.02), hi = pct(0.98);
+  // kontrast v aplikaci: f = 259 (c + 255) / (255 (259 − c)), c = kontrast × 2,55
+  const want = Math.min(1.8, Math.max(1, 225 / Math.max(1, hi - lo)));
+  const contrast = Math.round(Math.min(60, (255 * 259 * (want - 1)) / (259 + 255 * want) / 2.55));
+  const c = contrast * 2.55;
+  const f = (259 * (c + 255)) / (255 * (259 - c));
+  const brightness = Math.round(Math.max(-40, Math.min(40, (-f * ((lo + hi) / 2 - 128)) / 1.28)));
+  const mean = sat / n;
+  const saturation = mean < 0.2 ? 25 : mean < 0.35 ? 15 : 0;
+  const shrink = Math.max(source.w / W, source.h / H) / state.zoom;
+  const sharpness = !state.pixelArt && shrink >= 2 ? 25 : 0;
+  return { brightness, contrast, saturation, sharpen: sharpness };
+}
+
+function applyAdjust(values) {
+  Object.assign(state, values);
+  syncPanel();
+  requestRender();
+  changed();
+}
+
+$('#auto-adjust').addEventListener('click', () => {
+  if (!source) { toast('Automatické doladění je pro obrázky. Nejdřív nějaký přidej.'); return; }
+  const v = autoAdjust();
+  if (!v) { toast('Obrázek je skoro celý průhledný, není co doladit.'); return; }
+  const same = Object.entries(v).every(([k, x]) => state[k] === x);
+  applyAdjust(v);
+  if (same) { toast('Obrázek už je doladěný.'); return; }
+  const parts = [`jas ${signed(v.brightness)}`, `kontrast ${signed(v.contrast)}`, `sytost ${signed(v.saturation)}`];
+  if (v.sharpen) parts.push(`ostrost ${v.sharpen} %`);
+  toast(`Doladěno: ${parts.join(', ')}.`, { action: { label: 'Vrátit', run: undo } });
+});
+$('#reset-adjust').addEventListener('click', () => applyAdjust({ brightness: 0, contrast: 0, saturation: 0, sharpen: 0 }));
 for (const id of Object.keys(SLIDER_DEFAULTS)) {
   const input = $(`#${id}`);
   input.addEventListener('input', (e) => {
@@ -1439,6 +1500,14 @@ function textCard(t, i) {
       <button type="button" class="swatch-btn" data-pick="effectColor"><span class="swatch"></span><span class="effect-label">Okraj</span></button>
       <span class="stepper mini" title="Šířka okraje v bodech"><button type="button" data-es="-1" aria-label="Užší okraj">−</button><output></output><button type="button" data-es="1" aria-label="Širší okraj">+</button></span>
     </div>
+    <div class="row align-row">
+      <span class="row-label">Řádky</span>
+      <span class="seg mini-seg" role="group" aria-label="Zarovnání řádků">
+        <button type="button" data-align="left" aria-label="Řádky vlevo" title="Řádky vlevo"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12M2 6.5h8M2 10h12M2 13.5h8"/></svg></button>
+        <button type="button" data-align="center" aria-label="Řádky na střed" title="Řádky na střed"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12M4 6.5h8M2 10h12M4 13.5h8"/></svg></button>
+        <button type="button" data-align="right" aria-label="Řádky vpravo" title="Řádky vpravo"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12M6 6.5h8M2 10h12M6 13.5h8"/></svg></button>
+      </span>
+    </div>
     <div class="row buttons">
       <button type="button" class="btn small" data-act="hcenter">↔ Na střed</button>
       <button type="button" class="btn small" data-act="vcenter">↕ Na střed</button>
@@ -1452,6 +1521,7 @@ function textCard(t, i) {
   $('[data-pick="color"] .swatch', el).style.background = rgbCss(inMode(t.color));
   $('[data-pick="effectColor"] .swatch', el).style.background = rgbCss(inMode(t.effectColor));
   syncEffect(el, t);
+  syncAlign(el, t);
   $('.stepper.mini output', el).textContent = String(t.effectSize);
   return el;
 }
@@ -1462,6 +1532,12 @@ function syncEffect(card, t) {
   $('.stepper.mini', card).hidden = t.effect === 'none';
   $('.effect-label', card).textContent = t.effect === 'box' ? 'Podklad' : 'Okraj';
   $('.stepper.mini', card).title = t.effect === 'box' ? 'Okraj podkladu kolem písmen' : 'Šířka okraje v bodech';
+}
+
+/** Zarovnání má smysl jen u nápisu na víc řádků. */
+function syncAlign(card, t) {
+  $('.align-row', card).hidden = !t.text.includes('\n');
+  $$('[data-align]', card).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.align === t.align)));
 }
 
 function renderTextCards() {
@@ -1480,7 +1556,10 @@ $('#texts').addEventListener('input', (e) => {
   const t = state.texts[i];
   const k = e.target.dataset.k;
   if (!t || !k) return;
-  if (k === 'text') t.text = e.target.value;
+  if (k === 'text') {
+    t.text = e.target.value;
+    syncAlign(e.target.closest('.text-card'), t);
+  }
   if (k === 'size') {
     t.size = Number(e.target.value);
     e.target.closest('.field').querySelector('output').textContent = sizeLabel(t);
@@ -1522,7 +1601,13 @@ $('#texts').addEventListener('click', (e) => {
   const pick = e.target.closest('[data-pick]')?.dataset.pick;
   const act = e.target.closest('[data-act]')?.dataset.act;
   const es = e.target.closest('[data-es]')?.dataset.es;
-  if (pick) {
+  const align = e.target.closest('[data-align]')?.dataset.align;
+  if (align) {
+    t.align = align;
+    syncAlign(e.target.closest('.text-card'), t);
+    requestRender();
+    changed();
+  } else if (pick) {
     pickColor(pick === 'color' ? 'Barva písmen' : t.effect === 'box' ? 'Barva podkladu' : 'Barva okraje', t[pick], (b) => {
       t[pick] = b;
       renderTextCards();
