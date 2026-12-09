@@ -274,5 +274,3 @@ export function pixelTextMask(text, scale = 1, align = 'center') {
   const capBlock = ((lines.length - 1) * LINE + CAP) * scale;
   return { w, h, mask, capTop: TOP * scale, capBlock };
 }
-
-export const SUPPORTED = Object.keys(GLYPHS).join('') + Object.keys(ACCENTED).join('') + 'ďť';

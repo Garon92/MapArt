@@ -13,7 +13,6 @@
   --line-strong: #c2c8b2;
   --field-line: #8a927a; /* okraj polí: aspoň 3 : 1 proti poli i panelu */
   --accent: #3f7a1f;
-  --accent-hover: #346a18;
   --accent-ink: #fff;
   --accent-solid: #3f7a1f;
   --accent-solid-hover: #346a18;
@@ -42,7 +41,6 @@
   --line-strong: #444b52;
   --field-line: #6b737c;
   --accent: #4f9a27;
-  --accent-hover: #5cab31;
   --accent-ink: #fff;
   --accent-solid: #3e7c1e;
   --accent-solid-hover: #44851f;
@@ -100,7 +98,6 @@ button { cursor: pointer; }
 
 /* Úvod */
 .drop { display: grid; place-items: center; min-height: calc(100vh - var(--header) - 80px); border: 2px dashed var(--line-strong); border-radius: 22px; background: var(--card); text-align: center; padding: 28px; transition: border-color .15s, background .15s; }
-.drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
 .drop-inner img { image-rendering: pixelated; }
 .drop-inner p { color: var(--muted); margin: 8px 0; }
 .drop-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin: 18px 0 10px; }
@@ -186,6 +183,7 @@ button { cursor: pointer; }
 #overlay .tag-text { fill: #fff; font: 700 11px 'Figtree', system-ui, sans-serif; text-anchor: middle; }
 #overlay .sel { fill: none; stroke: var(--accent-text); stroke-width: 2px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 body.file-over .canvas-wrap, body.file-over .drop { outline: 3px dashed var(--accent); outline-offset: -3px; }
+body.file-over .drop { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
 .info { margin: 8px 2px 0; color: var(--muted); font-size: 13px; }
 .view-foot { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; }
 .view-foot .info { flex: 1 1 auto; }

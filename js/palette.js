@@ -77,8 +77,6 @@ export const PALETTE_MODES = {
   flat: { shades: [1], label: 'Jeden odstín, plochá stavba (61)' },
 };
 
-export const TRANSPARENT = 0;
-
 export function shadeRgb(r, g, b, shade) {
   const m = SHADES[shade];
   return [Math.floor((r * m) / 255), Math.floor((g * m) / 255), Math.floor((b * m) / 255)];

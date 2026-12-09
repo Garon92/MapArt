@@ -1,5 +1,5 @@
 // Převod obrázku na barvy mapy. Čisté funkce bez DOMu, takže je pouštějí i testy v Node.
-import { PALETTE_MODES, COLORS, RGBA32, isValidByte } from './palette.js';
+import { PALETTE_MODES, COLORS, RGBA32 } from './palette.js';
 
 export const MAP = 128;
 
@@ -456,9 +456,4 @@ export function colorCounts(bytes) {
   const counts = new Map();
   for (const b of bytes) if (b >= 4) counts.set(b, (counts.get(b) ?? 0) + 1);
   return counts;
-}
-
-export function allValid(bytes) {
-  for (const b of bytes) if (!isValidByte(b)) return false;
-  return true;
 }

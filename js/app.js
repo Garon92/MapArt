@@ -194,33 +194,69 @@ function pickLevel(mips, w, h) {
   return level;
 }
 
-/** Načte předlohu, ale ještě ji nepoužije (to dělá setSource). */
-async function loadSource(url, name, size) {
-  let img = await decodeImage(url);
-  let w = img.naturalWidth, h = img.naturalHeight;
-  if (!w || !h) throw new Error('Obrázek je prázdný.');
-  if ((size ?? url.length * 0.75) > SAVED_SOURCE_LIMIT || Math.max(w, h) > 2048) {
-    // velkou fotku zmenšíme: mapy mají nejvýš 1024 bodů, 2048 stačí i na dvojnásobné přiblížení
-    // a stažený soubor (fotka je v něm kvůli dalším úpravám) se pak vejde i do zprávy na Discordu
-    const k = Math.min(1, 2048 / Math.max(w, h));
-    const tw = Math.max(1, Math.round(w * k)), th = Math.max(1, Math.round(h * k));
-    const c = document.createElement('canvas');
-    c.width = tw; c.height = th;
-    const x = c.getContext('2d', { willReadFrequently: true });
-    x.imageSmoothingQuality = 'high';
-    x.drawImage(pickLevel(buildMips(img), tw, th), 0, 0, tw, th);
-    const a = x.getImageData(0, 0, tw, th).data;
-    let alpha = false;
-    for (let i = 3; i < a.length; i += 4) if (a[i] < 255) { alpha = true; break; }
-    url = alpha ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.92);
-    img = await decodeImage(url);
-    w = tw; h = th;
+/**
+ * Načte předlohu, ale ještě ji nepoužije (to dělá setSource). Vstup je data URL, nebo soubor:
+ * velký soubor se dekóduje rovnou (bez převodu na dlouhý text) a do textu jde až zmenšená kopie.
+ */
+async function loadSource(input, name, size) {
+  const file = typeof input === 'string' ? null : input;
+  const objUrl = file ? URL.createObjectURL(file) : null;
+  try {
+    let url = file ? null : input;
+    let img = await decodeImage(objUrl ?? url);
+    let w = img.naturalWidth, h = img.naturalHeight;
+    if (!w || !h) throw new Error('Obrázek je prázdný.');
+    if ((size ?? (file ? file.size : url.length * 0.75)) > SAVED_SOURCE_LIMIT || Math.max(w, h) > 2048) {
+      // velkou fotku zmenšíme: mapy mají nejvýš 1024 bodů, 2048 stačí i na dvojnásobné přiblížení
+      // a stažený soubor (fotka je v něm kvůli dalším úpravám) se pak vejde i do zprávy na Discordu
+      const opaque = file ? file.type === 'image/jpeg' : url.startsWith('data:image/jpeg');
+      ({ url, w, h } = await shrinkImage(img, w, h, opaque));
+      img = await decodeImage(url);
+    } else if (file) {
+      url = await readDataUrl(file);
+      img = await decodeImage(url);
+    }
+    return { id: ++sourceIds, url, name: String(name || 'obrázek').slice(0, 120), img, w, h, mips: buildMips(img) };
+  } finally {
+    if (objUrl) URL.revokeObjectURL(objUrl);
   }
-  return { id: ++sourceIds, url, name: String(name || 'obrázek').slice(0, 120), img, w, h, mips: buildMips(img) };
 }
 
-async function setSource(url, name, size) {
-  source = await loadSource(url, name, size);
+/** Zmenší obrázek na nejvýš 2048 bodů a vrátí ho jako data URL (JPEG, s průhledností PNG). */
+async function shrinkImage(img, w, h, opaque) {
+  const k = Math.min(1, 2048 / Math.max(w, h));
+  const tw = Math.max(1, Math.round(w * k)), th = Math.max(1, Math.round(h * k));
+  // půlí se jen tolikrát, kolik je potřeba: zmenšení víc než na polovinu najednou by bylo zubaté
+  let cur = img, cw = w, ch = h;
+  while (Math.round(cw / 2) >= tw && Math.round(ch / 2) >= th && Math.max(cw, ch) > 64) {
+    cw = Math.max(1, Math.round(cw / 2));
+    ch = Math.max(1, Math.round(ch / 2));
+    const c = document.createElement('canvas');
+    c.width = cw; c.height = ch;
+    const x = c.getContext('2d');
+    x.imageSmoothingEnabled = true;
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(cur, 0, 0, cw, ch);
+    cur = c;
+  }
+  const c = document.createElement('canvas');
+  c.width = tw; c.height = th;
+  const x = c.getContext('2d', { willReadFrequently: true }); // stejné plátno jako dřív, ať vyjdou stejné body
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(cur, 0, 0, tw, th);
+  let alpha = false; // JPEG průhlednost mít nemůže, u ostatních se zjistí
+  if (!opaque) {
+    const a = x.getImageData(0, 0, tw, th).data;
+    for (let i = 3; i < a.length; i += 4) if (a[i] < 255) { alpha = true; break; }
+  }
+  const type = alpha ? 'image/png' : 'image/jpeg';
+  // toBlob kóduje mimo hlavní vlákno, stránka se mezitím nezasekne
+  const blob = await new Promise((resolve) => c.toBlob(resolve, type, 0.92));
+  return { url: blob ? await readDataUrl(blob) : c.toDataURL(type, 0.92), w: tw, h: th };
+}
+
+async function setSource(input, name, size) {
+  source = await loadSource(input, name, size);
   store.set('source', { url: source.url, name: source.name }); // velká fotka se uloží už zmenšená
 }
 
@@ -2562,9 +2598,10 @@ function looksFlat(src) {
 
 async function openImage(file) {
   const svg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
-  const url = svg ? await svgDataUrl(file) : await readDataUrl(file);
+  // velkou fotku čte loadSource rovnou ze souboru, malou je rychlejší přečíst najednou
+  const input = svg ? await svgDataUrl(file) : file.size > 1.5e6 ? file : await readDataUrl(file);
   const prev = stash();
-  await setSource(url, file.name, svg ? url.length : file.size);
+  await setSource(input, file.name, svg ? input.length : file.size);
   Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, cutout: false, paint: [] });
   decodePaint([]);
   const small = Math.max(source.w, source.h) <= 160;
