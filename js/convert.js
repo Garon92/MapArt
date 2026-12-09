@@ -262,7 +262,29 @@ export function shiftMask(mask, width, height, dx, dy) {
  * effect: 'outline' | 'shadow' | 'none'; size = šířka obrysu nebo posun stínu v bodech.
  */
 export function paintText(bytes, width, height, mask, textByte, effect = 'none', effectByte = -1, size = 1) {
-  if (effect !== 'none' && effectByte >= 0 && size > 0) {
+  if (effect === 'box' && effectByte >= 0) {
+    // podklad: obdélník kolem celého nápisu, okraj size + 1 bodů, rohy seříznuté o bod
+    let x0 = width, y0 = height, x1 = -1, y1 = -1;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (!mask[y * width + x]) continue;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        y1 = y;
+      }
+    }
+    if (x1 >= 0) {
+      const pad = Math.max(1, size) + 1;
+      const l = x0 - pad, r = x1 + pad, t = y0 - pad, b = y1 + pad;
+      for (let y = Math.max(0, t); y <= Math.min(height - 1, b); y++) {
+        for (let x = Math.max(0, l); x <= Math.min(width - 1, r); x++) {
+          if ((x === l || x === r) && (y === t || y === b)) continue;
+          bytes[y * width + x] = effectByte;
+        }
+      }
+    }
+  } else if (effect !== 'none' && effectByte >= 0 && size > 0) {
     const around = effect === 'shadow' ? shiftMask(mask, width, height, size, size) : dilate(mask, width, height, size);
     for (let i = 0; i < bytes.length; i++) if (around[i] && !mask[i]) bytes[i] = effectByte;
   }

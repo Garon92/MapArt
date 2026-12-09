@@ -276,3 +276,24 @@ test('skin: hlava i postava se skládají jako ve hře', async () => {
   assert.deepEqual(at(old, 12, 8), [47, 20, 1, 255]);
   assert.deepEqual(at(old, 8, 20), [7, 20, 1, 255]);
 });
+
+test('podklad pod nápisem: obdélník s okrajem a seříznutými rohy, písmena navrch', async () => {
+  const { paintText } = await import('../js/convert.js');
+  const W = 12, H = 9;
+  const mask = new Uint8Array(W * H);
+  mask[4 * W + 5] = mask[4 * W + 6] = 1;               // dvě písmena na řádku 4
+  const bytes = new Uint8Array(W * H);
+  paintText(bytes, W, H, mask, 118, 'box', 34, 1);      // okraj 1 + 1 = 2 body
+  const at = (x, y) => bytes[y * W + x];
+  assert.equal(at(5, 4), 118);
+  assert.equal(at(6, 4), 118);
+  assert.equal(at(3, 2), 0);                            // roh je seříznutý
+  assert.equal(at(4, 2), 34);
+  assert.equal(at(8, 6), 0);
+  assert.equal(at(8, 5), 34);
+  assert.equal(at(2, 4), 0);                            // mimo podklad
+  assert.equal(at(9, 4), 0);
+  let plate = 0;
+  for (const b of bytes) if (b === 34) plate++;
+  assert.equal(plate, 6 * 5 - 4 - 2);                   // 6 × 5 bodů bez rohů a bez písmen
+});

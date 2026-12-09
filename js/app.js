@@ -16,7 +16,7 @@ const FONTS = {
   sans: { label: 'Tučné', css: '800 {s}px Figtree, system-ui, sans-serif', min: 8, max: 240, unit: ' px' },
   serif: { label: 'Patkové', css: '700 {s}px Fraunces, Georgia, serif', min: 8, max: 240, unit: ' px' },
 };
-const EFFECTS = { outline: 'Obrys', shadow: 'Stín', none: 'Bez okraje' };
+const EFFECTS = { outline: 'Obrys', shadow: 'Stín', box: 'Podklad', none: 'Bez okraje' };
 const ZOOM_STEPS = [0.125, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32];
 const WHITE = 34;   // sníh, nejsvětlejší odstín
 const BLACK = 118;  // černá vlna
@@ -1424,7 +1424,7 @@ function textCard(t, i) {
     <div class="row buttons">
       <button type="button" class="swatch-btn" data-pick="color"><span class="swatch"></span>Písmena</button>
       <select class="mini-select" data-k="effect" aria-label="Okraj písmen">${Object.entries(EFFECTS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
-      <button type="button" class="swatch-btn" data-pick="effectColor"><span class="swatch"></span>Okraj</button>
+      <button type="button" class="swatch-btn" data-pick="effectColor"><span class="swatch"></span><span class="effect-label">Okraj</span></button>
       <span class="stepper mini" title="Šířka okraje v bodech"><button type="button" data-es="-1" aria-label="Užší okraj">−</button><output></output><button type="button" data-es="1" aria-label="Širší okraj">+</button></span>
     </div>
     <div class="row buttons">
@@ -1439,10 +1439,17 @@ function textCard(t, i) {
   $('[data-k="effect"]', el).value = t.effect;
   $('[data-pick="color"] .swatch', el).style.background = rgbCss(inMode(t.color));
   $('[data-pick="effectColor"] .swatch', el).style.background = rgbCss(inMode(t.effectColor));
-  $('[data-pick="effectColor"]', el).hidden = t.effect === 'none';
-  $('.stepper.mini', el).hidden = t.effect === 'none';
+  syncEffect(el, t);
   $('.stepper.mini output', el).textContent = String(t.effectSize);
   return el;
+}
+
+/** Barva a šířka okraje jen tam, kde nějaký okraj je. U podkladu jde o barvu a okraj podkladu. */
+function syncEffect(card, t) {
+  $('[data-pick="effectColor"]', card).hidden = t.effect === 'none';
+  $('.stepper.mini', card).hidden = t.effect === 'none';
+  $('.effect-label', card).textContent = t.effect === 'box' ? 'Podklad' : 'Okraj';
+  $('.stepper.mini', card).title = t.effect === 'box' ? 'Okraj podkladu kolem písmen' : 'Šířka okraje v bodech';
 }
 
 function renderTextCards() {
@@ -1490,9 +1497,7 @@ $('#texts').addEventListener('change', (e) => {
   }
   if (k === 'effect') {
     t.effect = e.target.value;
-    const card = e.target.closest('.text-card');
-    $('[data-pick="effectColor"]', card).hidden = t.effect === 'none';
-    $('.stepper.mini', card).hidden = t.effect === 'none';
+    syncEffect(e.target.closest('.text-card'), t);
   }
   requestRender();
   changed();
@@ -1506,7 +1511,7 @@ $('#texts').addEventListener('click', (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act;
   const es = e.target.closest('[data-es]')?.dataset.es;
   if (pick) {
-    pickColor(pick === 'color' ? 'Barva písmen' : 'Barva okraje', t[pick], (b) => {
+    pickColor(pick === 'color' ? 'Barva písmen' : t.effect === 'box' ? 'Barva podkladu' : 'Barva okraje', t[pick], (b) => {
       t[pick] = b;
       renderTextCards();
       requestRender();
@@ -1963,6 +1968,28 @@ $('#skin-name').addEventListener('input', (e) => {
 });
 
 $$('#skin-dialog [data-close]').forEach((b) => b.addEventListener('click', () => $('#skin-dialog').close()));
+
+// ---------- nápověda ----------
+const MAC = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+if (MAC) $$('kbd[data-mod]').forEach((k) => { k.textContent = '⌘'; });
+function openHelp() {
+  if (document.querySelector('dialog[open]')) return;
+  $('#help-dialog').showModal();
+}
+$('#help-btn').addEventListener('click', openHelp);
+$('#help-dialog [data-close]').addEventListener('click', () => $('#help-dialog').close());
+// klik na ztmavené pozadí dialog zavře (jen když tam i začal, ne po označování textu)
+$$('dialog.dialog').forEach((d) => {
+  let down = null;
+  d.addEventListener('pointerdown', (e) => { down = e.target; });
+  d.addEventListener('click', (e) => { if (e.target === d && down === d) d.close(); });
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== '?' || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  e.preventDefault();
+  openHelp();
+});
 $('#skin-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const go = $('#skin-go');
@@ -2059,8 +2086,8 @@ function stackFigure(st, fw, fh) {
     .filter((it) => it.box)
     .sort((a, b) => a.box.y0 - b.box.y0)
     .map((it) => {
-      const es = it.t.effect === 'none' ? 0 : it.t.effectSize ?? 1;
-      const padTop = it.t.effect === 'outline' ? es : 0;
+      const es = it.t.effect === 'none' ? 0 : (it.t.effectSize ?? 1) + (it.t.effect === 'box' ? 1 : 0);
+      const padTop = it.t.effect === 'outline' || it.t.effect === 'box' ? es : 0;
       return { ...it, padTop, h: it.box.y1 - it.box.y0 + padTop + es };
     });
   const textH = items.reduce((sum, it) => sum + it.h + gap, 0);

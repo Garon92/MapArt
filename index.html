@@ -80,6 +80,7 @@
       <button class="btn ghost" id="new-btn" type="button" hidden>Nový</button>
       <button class="btn ghost" id="open-btn" type="button" title="Otevřít uložený soubor .mapart.json">Otevřít<span class="long">soubor</span></button>
       <button class="btn primary" id="download-top" type="button" title="Stáhnout soubor .mapart.json (Ctrl+S)" hidden>Stáhnout</button>
+      <button class="icon-btn help-btn" id="help-btn" type="button" aria-label="Nápověda" title="Nápověda (?)">?</button>
       <button class="icon-btn" id="theme-toggle" type="button" aria-label="Přepnout světlý a tmavý vzhled"></button>
     </div>
   </header>
@@ -332,6 +333,48 @@
         <button class="btn primary" id="skin-go" value="ok">Načíst skin</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog class="dialog help" id="help-dialog" aria-labelledby="help-title">
+    <div class="dialog-head">
+      <strong id="help-title">Nápověda</strong>
+      <button class="icon-btn" type="button" data-close aria-label="Zavřít">✕</button>
+    </div>
+    <div class="dialog-body">
+      <h3>Jak to funguje</h3>
+      <ol class="help-steps">
+        <li>Vyber obrázek, šablonu nebo postavičku hráče.</li>
+        <li>Dolaď velikost, výřez, barvy a nápisy. Náhled <em>Mapa</em> ukazuje bod po bodu, jak bude mapa vypadat ve hře.</li>
+        <li>Stáhni soubor <code>.mapart.json</code> a pošli ho správci serveru. Ten ti mapy dá do hry.</li>
+      </ol>
+      <div class="help-keys">
+      <h3>Klávesové zkratky</h3>
+      <table class="keys">
+        <tbody>
+          <tr><td><kbd data-mod>Ctrl</kbd> <kbd>Z</kbd></td><td>Zpět</td></tr>
+          <tr><td><kbd data-mod>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd></td><td>Znovu</td></tr>
+          <tr><td><kbd data-mod>Ctrl</kbd> <kbd>S</kbd></td><td>Stáhnout soubor</td></tr>
+          <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td>Náhled Mapa, Na zdi, Předloha</td></tr>
+          <tr><td><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></td><td>Přiblížit, oddálit, celý náhled</td></tr>
+          <tr><td><kbd>V</kbd> <kbd>B</kbd> <kbd>E</kbd> <kbd>G</kbd> <kbd>I</kbd></td><td>Posun, tužka, guma, výplň, kapátko</td></tr>
+          <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Menší a větší štětec</td></tr>
+          <tr><td><kbd>Mezerník</kbd> + tažení</td><td>Posun pohledu při kreslení</td></tr>
+          <tr><td>Šipky, se <kbd>Shift</kbd> o 8</td><td>Posun vybraného nápisu nebo obrázku o bod (klikni nejdřív do náhledu)</td></tr>
+          <tr><td><kbd data-mod>Ctrl</kbd> + kolečko</td><td>Přiblížení obrázku, při kreslení přiblížení pohledu</td></tr>
+          <tr><td>Dvojklik</td><td>Obrázek zpátky na výchozí výřez</td></tr>
+          <tr><td><kbd>?</kbd></td><td>Tahle nápověda</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <h3>Tipy</h3>
+      <ul class="help-tips">
+        <li class="touch-only">Obrázek v náhledu posuneš tažením prstem a přiblížíš sevřením dvou prstů.</li>
+        <li>Víc map znamená víc detailů, ale i víc rámečků na zdi. Na fotku stačí 2 × 2, na nápis jedna.</li>
+        <li>Rozptyl barev pomáhá fotkám. Kresbám, pixel artu a nápisům spíš škodí.</li>
+        <li>Nápis přes fotku je čitelnější s obrysem nebo s podkladem.</li>
+        <li>Stažený soubor jde kdykoli znovu otevřít a upravit přes <em>Otevřít soubor</em>.</li>
+      </ul>
+    </div>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
