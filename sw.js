@@ -15,7 +15,7 @@ const CORE = [
   'js/palette.js',
   'js/pixelfont.js',
   'js/projects.js',
-  'js/skin.js',
+  'js/skin.js','js/stickers.js',
   'js/store.js',
   'js/worker.js',
   'fonts/figtree-latin-wght-normal.woff2',

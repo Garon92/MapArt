@@ -89,6 +89,7 @@
   <link rel="modulepreload" href="js/format.js">
   <link rel="modulepreload" href="js/pixelfont.js">
   <link rel="modulepreload" href="js/paint.js">
+  <link rel="modulepreload" href="js/stickers.js">
   <link rel="modulepreload" href="js/skin.js">
   <link rel="modulepreload" href="js/store.js">
   <link rel="modulepreload" href="js/projects.js">
@@ -179,9 +180,10 @@
             <button type="button" data-tool="line" aria-pressed="false" title="Čára: táhni od začátku ke konci, se Shiftem vodorovně, svisle nebo šikmo (L)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.6 17.4 17.4 6.6"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/></svg><span>Čára</span></button>
             <button type="button" data-tool="rect" aria-pressed="false" title="Obdélník: táhni od rohu k rohu, se Shiftem čtverec (O)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="1.5"/></svg><span>Obdélník</span></button>
             <button type="button" data-tool="ellipse" aria-pressed="false" title="Kruh: táhni od rohu k rohu, se Shiftem přesný kruh (K)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/></svg><span>Kruh</span></button>
+            <button type="button" data-tool="sticker" aria-pressed="false" title="Nálepka: hotový obrázek (srdce, dort, zvířátka…), klepnutím ho dáš do mapy (N)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 20.5H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5h14A1.5 1.5 0 0 1 20.5 5v9.5z"/><path d="M20.5 14.5h-4.5a1.5 1.5 0 0 0-1.5 1.5v4.5"/><path d="M8.5 9v.5M14 9v.5M8 13.2c1.4 1.3 3.4 1.4 5 .3"/></svg><span>Nálepka</span></button>
           </div>
           <div class="paint-opts" id="paint-opts" hidden>
-            <button class="swatch-btn" type="button" id="paint-color" title="Barva tužky a výplně"><span class="swatch" id="paint-swatch"></span>Barva</button>
+            <button class="swatch-btn" type="button" id="paint-color" title="Barva tužky a výplně"><span class="swatch" id="paint-swatch"></span><span class="swap-label"><span>Barva</span><span>Nálepka</span></span></button>
             <span class="quick-colors" id="quick-colors" role="group" aria-label="Rychlé barvy: naposledy použité a základní"></span>
             <span class="stepper mini" id="brush-stepper" title="Velikost štětce v bodech (klávesy [ a ])"><button type="button" data-brush="-1" aria-label="Menší štětec">−</button><output id="brush-out">1</output><button type="button" data-brush="1" aria-label="Větší štětec">+</button></span>
             <button class="swatch-btn" type="button" id="brush-grid" aria-pressed="false" title="Mřížka: štětec kreslí velké body přesně vedle sebe, jako pixel art (klávesa M)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M9.2 3.5v17M14.8 3.5v17M3.5 9.2h17M3.5 14.8h17"/></svg>Mřížka</button>
@@ -473,6 +475,7 @@
         <li>Rozptyl barev pomáhá fotkám. Kresbám, pixel artu a nápisům spíš škodí. Kresbu nebo logo aplikace pozná a rozptyl jim vypne sama.</li>
         <li>Který rozptyl vybrat, ukáže tlačítko <em>Porovnat</em>: stejný kousek obrázku se všemi druhy vedle sebe.</li>
         <li>Jednotlivé body opravíš <em>tužkou</em> nad náhledem, barvu z mapy vezmeš <em>kapátkem</em>.</li>
+        <li>Hotové obrázky (srdce, dort, dárek, zvířátka, stromeček…) dáš do mapy nástrojem <em>Nálepka</em>: vyber obrázek a klepni do mapy. Tlačítky − a + ho zvětšíš, se zapnutým <em>Zrcadlem</em> se objeví i převrácený na druhé straně.</li>
         <li>Barva, která v obrázku nesedí? Najdi ji v části <em>Použité barvy</em> (tlačítko <em>Najít v obrázku</em> ji najde kliknutím přímo do obrázku) a po kliknutí ji vyřaď (obrázek si najde nejbližší jinou), nebo ji nahraď barvou, kterou vybereš, třeba modrou oblohu za tyrkysovou.</li>
       </ul>
       <h4>Nápisy</h4>
@@ -519,9 +522,10 @@
           <tr><th colspan="2" scope="colgroup">Úpravy v náhledu</th></tr>
           <tr><td><kbd>V</kbd> <kbd>B</kbd> <kbd>E</kbd> <kbd>G</kbd> <kbd>I</kbd></td><td>Posun, tužka, guma, výplň, kapátko</td></tr>
           <tr><td><kbd>L</kbd> <kbd>O</kbd> <kbd>K</kbd></td><td>Čára, obdélník, kruh: táhni od rohu k rohu, se <kbd>Shift</kbd> rovná čára, čtverec nebo přesný kruh, <kbd>Esc</kbd> tvar zruší</td></tr>
+          <tr><td><kbd>N</kbd></td><td>Nálepka: hotový obrázek, kliknutím ho dáš do mapy, dalším stiskem vybereš jiný, <kbd>Esc</kbd> drženou nálepku zruší</td></tr>
           <tr><td><kbd>F</kbd></td><td>Najít barvu kliknutím do obrázku (Použité barvy)</td></tr>
           <tr><td><kbd>Shift</kbd> + klik</td><td>Rovná čára tužkou nebo gumou od posledního bodu</td></tr>
-          <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Menší a větší štětec</td></tr>
+          <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Menší a větší štětec nebo nálepka</td></tr>
           <tr><td><kbd>M</kbd></td><td>Mřížka: štětec kreslí velké body vedle sebe (pixel art)</td></tr>
           <tr><td><kbd>Z</kbd></td><td>Zrcadlo: kreslí souměrně zleva doprava, shora dolů nebo do čtyř, dalším stiskem přepneš</td></tr>
           <tr><td>Šipky, se <kbd>Shift</kbd> o 8</td><td>Posun vybraného nápisu nebo obrázku o bod (klikni nejdřív do náhledu), při porovnání posun dělicí čáry</td></tr>

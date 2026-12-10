@@ -4,6 +4,7 @@ import { MAP, DITHERS, quantize, adjust, sharpen, cutBackground, nearestByte, by
 import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
 import { pixelTextMask, missingChars, glyph, SYMBOL_GROUPS, LINE, CAP } from './pixelfont.js';
 import { LAYER, encodeLayer, decodeLayer, line, region, ellipse, rectOutline, constrain } from './paint.js';
+import { STICKERS, STICKER_SIZE } from './stickers.js';
 import { frontView, looksSlim, findSkin } from './skin.js';
 import * as store from './store.js';
 import * as projects from './projects.js';
@@ -91,12 +92,25 @@ let mirror = 0; // zrcadlo při kreslení: 0 vypnuté, 1 zleva doprava, 2 shora 
 const MIRROR_NAMES = ['vypnuté', 'zleva doprava', 'shora dolů', 'do čtyř'];
 const SHAPE_TOOLS = ['line', 'rect', 'ellipse'];
 const SHAPE_NAMES = { line: 'Čára', rect: 'Obdélník', ellipse: 'Kruh' };
-const MIRROR_TOOLS = ['pencil', 'eraser', 'fill', ...SHAPE_TOOLS];
+const MIRROR_TOOLS = ['pencil', 'eraser', 'fill', ...SHAPE_TOOLS, 'sticker'];
 const BRUSH_TOOLS = ['pencil', 'eraser', ...SHAPE_TOOLS]; // kreslí štětcem: velikost a mřížka
 const COLOR_TOOLS = ['pencil', 'fill', ...SHAPE_TOOLS];   // kreslí barvou tužky
 const BRUSH_KEY = 'mapart-brush';
 try { const b = JSON.parse(localStorage.getItem(BRUSH_KEY) || 'null'); if (b) { brush = Math.min(16, Math.max(1, b.size | 0)); gridSnap = Boolean(b.grid); } } catch { /* soukromé okno */ }
 const saveBrush = () => { try { localStorage.setItem(BRUSH_KEY, JSON.stringify({ size: brush, grid: gridSnap })); } catch { /* jen se nezapamatuje */ } };
+// Nálepka: hotový obrázek 16 × 16 bodů zvětšený celým násobkem (2× = 32 × 32 bodů). Pamatuje se poslední.
+const STICKER_KEY = 'mapart-sticker';
+let sticker = STICKERS[0];
+let stickerScale = 2;
+let stickerChosen = false; // poprvé se při zvolení nástroje rovnou otevře výběr obrázku
+let recentStickers = [];   // rychlé nálepky místo rychlých barev: naposledy použité, pak ostatní
+try {
+  const s = JSON.parse(localStorage.getItem(STICKER_KEY) || 'null');
+  const found = s && STICKERS.find((k) => k.id === s.id);
+  if (found) { sticker = found; stickerChosen = true; stickerScale = Math.min(16, Math.max(1, s.scale | 0 || 2)); }
+  if (Array.isArray(s?.recent)) recentStickers = s.recent.filter((id) => STICKERS.some((k) => k.id === id)).slice(0, 7);
+} catch { /* soukromé okno */ }
+const saveSticker = () => { try { localStorage.setItem(STICKER_KEY, JSON.stringify({ id: sticker.id, scale: stickerScale, recent: recentStickers })); } catch { /* jen se nezapamatuje */ } };
 let paintColor = BLACK; // -1 = průhledná
 // Rychlé barvy vedle tlačítka Barva: naposledy použité (nejnovější první), doplněné základními.
 // Bez otevírání palety se tak jedním klepnutím přepíná třeba mezi obrysem a výplní.
@@ -1390,6 +1404,8 @@ function drawOverlay(cw, ch) {
   placeTextEdit(box && view !== 'frames' && view !== 'compare' && tool === 'move' && !drag ? box : null, cw / result.W, cw, ch);
   parts.push('<g id="line-preview" style="display:none"><line class="ruler-b"/><line class="ruler-w"/></g>');
   parts.push('<g id="mirror-guide" style="display:none"><line class="mirror-b"/><line class="mirror"/><line class="mirror-b"/><line class="mirror"/></g>');
+  // nálepka pod myší nebo prstem (i převrácené kopie v zrcadle); obrázek se doplní až při ukázání
+  parts.push(`<defs><g id="sticker-art" shape-rendering="crispEdges"></g></defs><g id="sticker-ghost" style="display:none">${'<use href="#sticker-art"/>'.repeat(4)}</g>`);
   parts.push('<g id="brush-twins" style="display:none"><rect class="brush twin"/><rect class="brush twin"/><rect class="brush twin"/></g>');
   parts.push('<rect id="brush" class="brush" x="0" y="0" width="1" height="1" style="display:none"/>');
   svg.innerHTML = parts.join('');
@@ -1437,7 +1453,7 @@ function cycleMirror() {
 /** Mřížka nad náhledem při kreslení: po bodech od zvětšení 6×, v režimu mřížky po políčkách štětce. */
 function updateGrid() {
   const grid = $('#pixel-grid');
-  const cell = (gridSnap && brush > 1 ? brush : 1) * viewScale;
+  const cell = (gridSnap && brush > 1 && BRUSH_TOOLS.includes(tool) ? brush : 1) * viewScale;
   const showGrid = Boolean(result) && tool !== 'move' && cell >= 6;
   grid.hidden = !showGrid;
   if (showGrid) grid.style.backgroundSize = `${cell}px ${cell}px`;
@@ -1535,7 +1551,7 @@ let hoverPx = null;
 let wheelAcc = 0;
 let shiftDown = false;
 
-const PAINT_TOOLS = ['pencil', 'eraser', 'fill', 'picker', ...SHAPE_TOOLS];
+const PAINT_TOOLS = ['pencil', 'eraser', 'fill', 'picker', ...SHAPE_TOOLS, 'sticker'];
 
 function pixelAt(e) {
   const p = toPx(e);
@@ -1563,10 +1579,10 @@ function stamp(x, y, value) {
 function mirrored(x, y, size) {
   const out = [{ x, y }];
   const mx = result.W - x - size, my = result.H - y - size;
-  if (mirror & 1) out.push({ x: mx, y });
-  if (mirror & 2) out.push({ x, y: my });
-  if (mirror === 3) out.push({ x: mx, y: my });
-  return out;
+  if (mirror & 1) out.push({ x: mx, y, fx: true });
+  if (mirror & 2) out.push({ x, y: my, fy: true });
+  if (mirror === 3) out.push({ x: mx, y: my, fx: true, fy: true });
+  return out; // fx, fy: kopie je převrácená zleva doprava, shora dolů (pro nálepky)
 }
 
 function paintSquare(cx, cy, size, value) {
@@ -1649,6 +1665,7 @@ function finishPaint() {
   state.paint = encodePaint();
   requestRender();
   changed();
+  commit(); // každý tah, tvar, výplň i nálepka je vlastní krok Zpět, i když přijdou rychle po sobě
   updatePaintUi();
 }
 
@@ -1732,6 +1749,147 @@ function pickFrom(q) {
   updateInfo(`Barva tužky: ${c ? `${c.name}, ${SHADE_NAMES[c.shade]}` : 'průhledná'}`);
 }
 
+// ---------- nálepky ----------
+let placing = false; // nálepka držená myší nebo prstem: dopadne tam, kde se pustí
+
+const stickerSide = () => STICKER_SIZE * stickerScale;
+/** Levý horní roh nálepky se středem v bodě. */
+function stickerCorner(q) {
+  const half = Math.floor(stickerSide() / 2);
+  return { x: q.x - half, y: q.y - half };
+}
+
+/** Otiskne nálepku do vrstvy kreslení; se zrcadlem i souměrné kopie, převrácené jako v zrcadle. */
+function placeSticker(q) {
+  const s = stickerScale, c = stickerCorner(q), N = STICKER_SIZE;
+  for (const m of mirrored(c.x, c.y, stickerSide())) {
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        const b = sticker.px[y * N + x];
+        if (b) paintSquare(m.x + (m.fx ? N - 1 - x : x) * s, m.y + (m.fy ? N - 1 - y : y) * s, s, b);
+      }
+    }
+  }
+  paintCount = Math.max(paintCount, 1);
+  finishPaint();
+}
+
+/** Nálepka jako SVG pro náhled pod myší: jedna cesta na barvu, bod 1 × 1, barvy zvolené palety. */
+const stickerArts = new Map();
+function stickerArt() {
+  const key = `${sticker.id}/${state.mode}`;
+  if (!stickerArts.has(key)) {
+    const mm = modeMap(), paths = new Map();
+    sticker.px.forEach((b, i) => {
+      if (b) paths.set(mm[b], `${paths.get(mm[b]) ?? ''}M${i % STICKER_SIZE} ${Math.floor(i / STICKER_SIZE)}h1v1h-1z`);
+    });
+    stickerArts.set(key, [...paths].map(([c, d]) => `<path fill="${rgbCss(c)}" d="${d}"/>`).join(''));
+  }
+  return { key, art: stickerArts.get(key) };
+}
+
+/** Obrázek nálepky jako plátno 16 × 16 (pro výběr a tlačítko), v barvách zvolené palety. */
+function stickerCanvas(s) {
+  const c = document.createElement('canvas');
+  c.width = c.height = STICKER_SIZE;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(STICKER_SIZE, STICKER_SIZE);
+  const u32 = new Uint32Array(img.data.buffer);
+  const mm = modeMap();
+  s.px.forEach((b, i) => { if (b) u32[i] = RGBA32[mm[b]]; });
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+const stickerUrls = new Map();
+function stickerUrl() {
+  const key = `${sticker.id}/${state.mode}`;
+  if (!stickerUrls.has(key)) stickerUrls.set(key, stickerCanvas(sticker).toDataURL());
+  return stickerUrls.get(key);
+}
+
+let stickerTip = false;
+function stickerHint() {
+  if (stickerTip) return;
+  stickerTip = true; // poprvé napoví, jak se nálepka dává
+  toast(TOUCH
+    ? 'Nálepka: klepni do mapy a je tam. Když prst před puštěním posuneš, nálepka jde s ním. Jinou vybereš tlačítkem Nálepka, velikost tlačítky − a +.'
+    : 'Nálepka: klikni do mapy a je tam, se stisknutým tlačítkem ji ještě posuneš. Jinou vybereš tlačítkem Nálepka (klávesa N), velikost tlačítky − a + (klávesy [ a ]).');
+}
+
+/** Nová nálepka; ta dosavadní jde do rychlých nálepek, ať se k ní jde jedním klepnutím vrátit. */
+function setSticker(s) {
+  if (s !== sticker) recentStickers = [...new Set([s.id, sticker.id, ...recentStickers])].slice(0, QUICK_N + 1);
+  sticker = s;
+  stickerChosen = true;
+  saveSticker();
+}
+
+/** Rychlé nálepky: naposledy použité (bez té zvolené), doplněné dalšími od začátku nabídky. */
+function quickStickers() {
+  const out = [];
+  for (const id of [...recentStickers, ...STICKERS.map((k) => k.id)]) {
+    const s = STICKERS.find((k) => k.id === id);
+    if (!s || s === sticker || out.includes(s)) continue;
+    out.push(s);
+    if (out.length === QUICK_N) break;
+  }
+  return out;
+}
+
+/** Nástroj Nálepka: poprvé a po dalším klepnutí na už zvolený nástroj se otevře výběr obrázku. */
+function stickerTool() {
+  const choose = tool === 'sticker' || !stickerChosen;
+  setTool('sticker');
+  if (choose) chooseSticker();
+  else stickerHint();
+}
+
+/** Výběr nálepky v okně s barvami: obrázky v mřížce, klepnutím se vybere a okno zavře. */
+function chooseSticker() {
+  const dlg = $('#picker');
+  const grid = $('#picker-grid');
+  const hover = $('#picker-hover');
+  $('#picker-title').textContent = 'Vyber nálepku';
+  grid.classList.add('stickers');
+  grid.replaceChildren(...STICKERS.map((s) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = s === sticker ? 'sticker on' : 'sticker';
+    b.setAttribute('aria-label', s.name);
+    b.append(stickerCanvas(s));
+    const show = () => { hover.textContent = s.name; };
+    b.addEventListener('pointerenter', show);
+    b.addEventListener('focus', show);
+    b.addEventListener('click', () => {
+      dlg.close();
+      setSticker(s);
+      if (tool !== 'sticker') setTool('sticker');
+      else updatePaintUi();
+      updateInfo(`Nálepka ${s.name}: ${stickerSide()} × ${stickerSide()} bodů`);
+      stickerHint();
+    });
+    return b;
+  }));
+  dlg.addEventListener('close', () => grid.classList.remove('stickers'), { once: true });
+  hover.textContent = ' ';
+  dlg.showModal();
+  (grid.querySelector('.on') ?? grid.firstElementChild)?.focus();
+}
+
+/** Velikost štětce, u nálepky její zvětšení (tlačítka − a +, klávesy [ a ]). */
+function stepSize(d) {
+  if (tool === 'sticker') {
+    stickerScale = Math.min(16, Math.max(1, stickerScale + d));
+    saveSticker();
+    updatePaintUi();
+    updateInfo(`Nálepka ${sticker.name}: ${stickerSide()} × ${stickerSide()} bodů`);
+    return;
+  }
+  brush = Math.min(16, Math.max(1, brush + d));
+  saveBrush();
+  updatePaintUi();
+}
+
 viewCanvas.addEventListener('pointerdown', (e) => {
   if (!result || e.button > 1) return;
   viewCanvas.focus({ preventScroll: true });
@@ -1755,10 +1913,16 @@ viewCanvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (PAINT_TOOLS.includes(tool)) {
-    if (pointers.size > 1) { cancelShape(); endStroke(); return; } // druhý prst: rozdělaný tvar zahodit
+    if (pointers.size > 1) { cancelShape(); endStroke(); placing = false; updateBrush(); return; } // druhý prst: rozdělaný tvar i nálepku zahodit
     const q = pixelAt(e);
     if (!inside(q)) return;
     if (tool === 'picker') { pickFrom(q); return; }
+    if (tool === 'sticker') {
+      placing = true;
+      hoverPx = q;
+      updateBrush();
+      return;
+    }
     if (tool === 'fill') {
       let n = 0;
       for (const m of mirrored(q.x, q.y, 1)) n += floodFill(m.x, m.y, paintValue());
@@ -1812,6 +1976,13 @@ viewCanvas.addEventListener('pointermove', (e) => {
     const q = { x: Math.min(result.W - 1, Math.max(0, p.x)), y: Math.min(result.H - 1, Math.max(0, p.y)) };
     if (q.x !== shape.to.x || q.y !== shape.to.y || e.shiftKey !== shape.square) drawShape(q, e.shiftKey);
     hoverPx = q;
+    updateBrush();
+    return;
+  }
+  if (placing) {
+    // mimo obrázek nálepka zmizí: puštěním tam se nic nestane
+    const q = pixelAt(e);
+    hoverPx = inside(q) ? q : null;
     updateBrush();
     return;
   }
@@ -1908,6 +2079,11 @@ function endPointer(e) {
   }
   endStroke();
   endShape();
+  if (placing) {
+    placing = false;
+    const q = e.type === 'pointerup' ? pixelAt(e) : null;
+    if (q && inside(q)) placeSticker(q);
+  }
   if (drag) {
     const moved = drag.kind !== 'split';
     drag = null;
@@ -1971,6 +2147,7 @@ const shapeTips = new Set();
 
 function setTool(t) {
   if (t !== 'move') setFinding(false);
+  placing = false; // držená nálepka se po přepnutí nástroje nedá
   tool = t;
   if (COLOR_TOOLS.includes(t)) lastPaintTool = t;
   if (SHAPE_TOOLS.includes(t) && !shapeTips.has(t)) {
@@ -1994,15 +2171,25 @@ function updatePaintUi() {
   $('#paint-opts').hidden = !painting;
   // všechny nástroje kreslení mají stejnou lištu, co se k nástroji nehodí, je jen vypnuté: kdyby se tlačítka
   // schovávala, na telefonu by se měnil počet řádků lišty a náhled by při přepnutí nástroje poskočil
+  // u nálepky je na místě barvy obrázek nálepky a velikost štětce je její zvětšení
+  const stick = tool === 'sticker';
   const brushy = BRUSH_TOOLS.includes(tool);
-  $$('#brush-stepper button').forEach((b) => { b.disabled = !brushy; });
-  $('#brush-stepper').classList.toggle('off', !brushy);
+  const [less, more] = $$('#brush-stepper button');
+  for (const b of [less, more]) b.disabled = !brushy && !stick;
+  $('#brush-stepper').classList.toggle('off', !brushy && !stick);
+  $('#brush-stepper').title = stick ? `Velikost nálepky: ${stickerScale}× je ${stickerSide()} × ${stickerSide()} bodů (klávesy [ a ])` : 'Velikost štětce v bodech (klávesy [ a ])';
+  less.setAttribute('aria-label', stick ? 'Menší nálepka' : 'Menší štětec');
+  more.setAttribute('aria-label', stick ? 'Větší nálepka' : 'Větší štětec');
   $('#brush-grid').disabled = !brushy;
   $('#brush-grid').setAttribute('aria-pressed', String(gridSnap));
-  $('#paint-swatch').style.background = paintColor < 0 ? '' : rgbCss(inMode(paintColor));
-  $('#paint-swatch').classList.toggle('none', paintColor < 0);
+  const sw = $('#paint-swatch');
+  sw.style.background = stick ? `center / contain no-repeat url(${stickerUrl()})` : paintColor < 0 ? '' : rgbCss(inMode(paintColor));
+  sw.classList.toggle('none', !stick && paintColor < 0);
+  sw.classList.toggle('sticker', stick);
+  $('#paint-color').classList.toggle('as-sticker', stick);
+  $('#paint-color').title = stick ? `Nálepka ${sticker.name}: vybrat jinou (N)` : 'Barva tužky a výplně';
   renderQuickColors();
-  $('#brush-out').textContent = String(brush);
+  $('#brush-out').textContent = stick ? `${stickerScale}×` : String(brush);
   $('#paint-clear').hidden = !paintCount;
   viewCanvas.dataset.tool = tool;
   updateBrush();
@@ -2025,8 +2212,24 @@ function updateBrush() {
       l.setAttribute('x2', hoverPx.x + 0.5); l.setAttribute('y2', hoverPx.y + 0.5);
     }
   }
-  const size = BRUSH_TOOLS.includes(tool) ? brush : 1;
-  const c = show ? brushCorner(hoverPx.x, hoverPx.y, size) : null;
+  const stick = tool === 'sticker';
+  const size = stick ? stickerSide() : BRUSH_TOOLS.includes(tool) ? brush : 1;
+  const c = !show ? null : stick ? stickerCorner(hoverPx) : brushCorner(hoverPx.x, hoverPx.y, size);
+  const ghost = $('#sticker-ghost');
+  if (ghost) {
+    ghost.style.display = show && stick ? '' : 'none';
+    if (show && stick) {
+      const art = $('#sticker-art');
+      const { key, art: svg } = stickerArt();
+      if (art.dataset.key !== key) { art.innerHTML = svg; art.dataset.key = key; }
+      const all = mirrored(c.x, c.y, size), s = stickerScale;
+      [...ghost.children].forEach((u, i) => {
+        const m = all[i];
+        u.style.display = m ? '' : 'none';
+        if (m) u.setAttribute('transform', `translate(${m.x + (m.fx ? size : 0)} ${m.y + (m.fy ? size : 0)}) scale(${m.fx ? -s : s} ${m.fy ? -s : s})`);
+      });
+    }
+  }
   // se zrcadlem ukáže, kam dopadnou i kopie
   const twins = $('#brush-twins');
   const copies = show && mirror && MIRROR_TOOLS.includes(tool) ? mirrored(c.x, c.y, size).slice(1) : [];
@@ -2043,12 +2246,8 @@ function updateBrush() {
   r.setAttribute('height', size);
 }
 
-$$('[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
-$$('[data-brush]').forEach((b) => b.addEventListener('click', () => {
-  brush = Math.min(16, Math.max(1, brush + Number(b.dataset.brush)));
-  saveBrush();
-  updatePaintUi();
-}));
+$$('[data-tool]').forEach((b) => b.addEventListener('click', () => (b.dataset.tool === 'sticker' ? stickerTool() : setTool(b.dataset.tool))));
+$$('[data-brush]').forEach((b) => b.addEventListener('click', () => stepSize(Number(b.dataset.brush))));
 function toggleGrid() {
   gridSnap = !gridSnap;
   saveBrush();
@@ -2058,6 +2257,7 @@ function toggleGrid() {
 $('#brush-grid').addEventListener('click', toggleGrid);
 $('#brush-mirror').addEventListener('click', cycleMirror);
 $('#paint-color').addEventListener('click', () => {
+  if (tool === 'sticker') { chooseSticker(); return; } // u nálepky je místo barvy obrázek
   pickColor('Barva tužky a výplně', paintColor, (b) => {
     setPaintColor(b);
     if (!COLOR_TOOLS.includes(tool)) setTool(lastPaintTool);
@@ -2095,6 +2295,23 @@ function colorLabel(b) {
 function renderQuickColors() {
   const row = $('#quick-colors');
   const had = row.contains(document.activeElement);
+  if (tool === 'sticker') {
+    // u nálepky jsou na místě rychlých barev rychlé nálepky (stejná místa, lišta neposkočí)
+    row.setAttribute('aria-label', 'Rychlé nálepky: naposledy použité a další');
+    row.replaceChildren(...quickStickers().map((s) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'quick-color quick-sticker';
+      btn.dataset.sticker = s.id;
+      btn.title = `Nálepka ${s.name}`;
+      btn.setAttribute('aria-label', btn.title);
+      btn.append(stickerCanvas(s));
+      return btn;
+    }));
+    if (had) row.firstElementChild?.focus();
+    return;
+  }
+  row.setAttribute('aria-label', 'Rychlé barvy: naposledy použité a základní');
   row.replaceChildren(...quickColors().map((b) => {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -2109,6 +2326,13 @@ function renderQuickColors() {
 }
 
 $('#quick-colors').addEventListener('click', (e) => {
+  const st = e.target.closest('[data-sticker]');
+  if (st) {
+    setSticker(STICKERS.find((k) => k.id === st.dataset.sticker) ?? sticker);
+    updatePaintUi();
+    updateInfo(`Nálepka ${sticker.name}: ${stickerSide()} × ${stickerSide()} bodů`);
+    return;
+  }
   const btn = e.target.closest('[data-color]');
   if (!btn) return;
   setPaintColor(Number(btn.dataset.color));
@@ -2455,6 +2679,7 @@ function restore(s) {
 
 function undo() {
   if (shape) { cancelShape(); return; } // Zpět během tažení tvaru zruší jen ten tvar
+  if (placing) { placing = false; return; } // a držená nálepka se nedá
   endStroke(); // rozdělaný tah se uloží a vrátí celý
   commit();
   if (!past.length) return;
@@ -2502,6 +2727,7 @@ document.addEventListener('keydown', (e) => {
     spaceHeld = true;
     viewCanvas.classList.add('pan');
   } else if (e.key === 'Escape' && shape) cancelShape();
+  else if (e.key === 'Escape' && placing) placing = false; // držená nálepka se po puštění nedá
   else if (e.key === 'Escape' && finding) setFinding(false);
   else if (key === 'f') {
     if (listMode !== 'colors') { listMode = 'colors'; updateColorList(); }
@@ -2509,12 +2735,9 @@ document.addEventListener('keydown', (e) => {
     setFinding(!finding);
   }
   else if (views[e.key]) setView(views[e.key]);
+  else if (key === 'n') stickerTool();
   else if (tools[key]) setTool(tools[key]);
-  else if (e.key === '[' || e.key === ']') {
-    brush = Math.min(16, Math.max(1, brush + (e.key === ']' ? 1 : -1)));
-    saveBrush();
-    updatePaintUi();
-  }
+  else if (e.key === '[' || e.key === ']') stepSize(e.key === ']' ? 1 : -1);
   else if (key === 'm') toggleGrid();
   else if (key === 'z') cycleMirror();
   else if (e.key === '+' || e.key === '=') setViewZoom(1);

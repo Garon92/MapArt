@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { BASE_COLORS, COLORS, PALETTE_MODES, RGBA32, colorOfByte, isValidByte, shadeRgb, colorsForMode } from '../js/palette.js';
 import { quantize, nearestByte, adjust, applyTextMask, splitTiles, bytesToRgba, colorCounts, topColorShare, MAP, DITHERS, KERNELS, ORDERED } from '../js/convert.js';
 import { crc32, toBase64, fromBase64, buildFile, parseFile, joinTiles } from '../js/format.js';
+import { STICKERS, STICKER_DEFS, STICKER_SIZE } from '../js/stickers.js';
 
 test('paleta má 61 barev × 4 odstíny a odpovídá hře', () => {
   assert.equal(BASE_COLORS.length, 61);
@@ -534,4 +535,28 @@ test('dlaždice šablon v index.html odpovídají šablonám v app.js (jinak by 
   });
   assert.ok(tpls.length >= 6);
   assert.deepEqual(tiles, tpls);
+});
+
+test('nálepky: 16 × 16 bodů, každý znak má v legendě platnou barvu a nic v legendě nepřebývá', () => {
+  assert.ok(STICKERS.length >= 20);
+  assert.equal(new Set(STICKERS.map((s) => s.id)).size, STICKERS.length, 'id se opakuje');
+  assert.equal(new Set(STICKERS.map((s) => s.name)).size, STICKERS.length, 'název se opakuje');
+  for (const [id, name, legend, rows] of STICKER_DEFS) {
+    assert.ok(/^[a-z]+$/.test(id) && name.trim(), id);
+    assert.equal(rows.length, STICKER_SIZE, `${id}: počet řádků`);
+    const used = new Set();
+    rows.forEach((row, y) => {
+      assert.equal(row.length, STICKER_SIZE, `${id}: řádek ${y + 1}`);
+      for (const ch of row) if (ch !== '.') used.add(ch);
+    });
+    for (const ch of used) {
+      assert.ok(ch in legend, `${id}: znak ${ch} chybí v legendě`);
+      assert.ok(isValidByte(legend[ch]) && legend[ch] >= 4 && colorOfByte(legend[ch]), `${id}: ${ch} není barva mapy`);
+    }
+    assert.deepEqual(Object.keys(legend).filter((ch) => !used.has(ch)), [], `${id}: v legendě přebývá`);
+  }
+  for (const s of STICKERS) {
+    const filled = s.px.filter(Boolean).length;
+    assert.ok(filled > 40 && filled < 256, `${s.id}: ${filled} bodů`);
+  }
 });

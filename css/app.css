@@ -70,6 +70,7 @@ button { cursor: pointer; }
 .noscript { padding: 40px; text-align: center; }
 
 /* Hlavička */
+html { scroll-padding-top: calc(var(--header) + 8px); } /* prvek, na který se skočí (Tab, posunutí k němu), nezajede pod lištu */
 .top { position: sticky; top: 0; z-index: 30; height: var(--header); display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 clamp(12px, 3vw, 28px); background: var(--top-bg); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: inherit; font-weight: 800; font-size: 20px; letter-spacing: -.01em; }
 .brand img { image-rendering: pixelated; }
@@ -146,7 +147,7 @@ button { cursor: pointer; }
 .seg button[aria-pressed='true'] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
 .zoom, .history { display: inline-flex; align-items: center; gap: 2px; }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 38px; margin: -2px 0 10px; }
-@container (max-width: 720px) {
+@container (max-width: 800px) { /* devět nástrojů s popisky potřebuje asi 775 px */
   .tool-seg button span { display: none; }
   .tool-seg button { padding: 6px 9px; }
 }
@@ -159,6 +160,12 @@ button { cursor: pointer; }
 .quick-color.none { background: repeating-linear-gradient(45deg, var(--check-a) 0 4px, var(--check-b) 4px 8px); }
 :root[data-theme='dark'] .quick-color { border-color: rgb(255 255 255 / .3); }
 @media (pointer: coarse) { .quick-color { width: 32px; height: 32px; } }
+.quick-sticker { padding: 4px; background: var(--paper); border-color: var(--line-strong); box-shadow: none; } /* 16 × 16 bodů přesně */
+.quick-sticker:hover { box-shadow: 0 2px 5px rgb(0 0 0 / .2); }
+.quick-sticker canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+@media (pointer: coarse) { .quick-sticker { padding: 3px; } }
+/* v tmavém vzhledu světlejší podklad, jinak by černé obrysy (motýl, meč) splynuly s pozadím */
+:root[data-theme='dark'] .quick-sticker, :root[data-theme='dark'] .picker-grid .sticker { background: #6a6f77; border-color: var(--line-strong); }
 #paint-clear { margin-left: auto; }
 .zoom-label { min-width: 72px; height: 32px; padding: 0 6px; border: 0; border-radius: 8px; background: transparent; text-align: center; font-variant-numeric: tabular-nums; font-size: 14px; color: var(--muted); }
 .zoom-label:hover { background: var(--hover); }
@@ -180,13 +187,14 @@ button { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .viewer.busy .canvas-wrap::after { animation: none; background-size: 100% 100%; opacity: .6; } }
 #view { display: block; image-rendering: pixelated; touch-action: none; cursor: grab; max-width: none; outline-offset: 4px; }
 #view.smooth { image-rendering: auto; }
+#view:not([data-tool='move']) { cursor: crosshair; } /* všechny nástroje kreslení */
 #view.dragging { cursor: grabbing; }
-#view[data-tool='pencil'], #view[data-tool='eraser'], #view[data-tool='fill'], #view[data-tool='picker'] { cursor: crosshair; }
 #view.pan { cursor: grab; }
 .text-edit { position: absolute; z-index: 2; transform: translateX(-50%); gap: 5px; white-space: nowrap; line-height: 1.2; box-shadow: 0 2px 8px rgb(0 0 0 / .3); } /* přepsání vybraného nápisu rovnou z náhledu */
 .pixel-grid { position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(to right, rgb(0 0 0 / .16) 1px, transparent 1px), linear-gradient(to bottom, rgb(0 0 0 / .16) 1px, transparent 1px); }
 #overlay .brush { fill: none; stroke: #fff; stroke-width: 1.5px; vector-effect: non-scaling-stroke; mix-blend-mode: difference; }
 #overlay .brush.twin { stroke-dasharray: 3 2; } /* kam dopadne kopie v zrcadle */
+#overlay #sticker-ghost { opacity: .85; } /* nálepka pod myší, ještě nepoložená */
 #overlay .mirror-b { stroke: rgb(0 0 0 / .45); stroke-width: 3.5px; vector-effect: non-scaling-stroke; } /* osa zrcadla */
 #overlay .mirror { stroke: #2bd4ff; stroke-width: 1.5px; stroke-dasharray: 7 5; vector-effect: non-scaling-stroke; }
 .canvas-wrap.wall.real-wall { background-image: var(--wall-tex); background-position: var(--wx) var(--wy); } /* zeď z bloků: kresba sama ukáže kostky */
@@ -257,6 +265,12 @@ input[type='range'] { display: block; width: 100%; margin: 6px 0 0; accent-color
 .swatch { display: inline-block; width: 18px; height: 18px; border-radius: 4px; border: 1px solid rgb(0 0 0 / .25); background: var(--check-b); vertical-align: middle; flex: none; }
 .swatch.inline { width: 13px; height: 13px; border-radius: 3px; vertical-align: -2px; }
 .swatch.none { background: repeating-linear-gradient(45deg, var(--check-a) 0 4px, var(--check-b) 4px 8px); }
+.swatch.sticker { width: 16px; height: 16px; margin: 1px; border: 0; border-radius: 0; image-rendering: pixelated; } /* bod nálepky = bod obrazovky */
+/* Barva / Nálepka: obě slova na jednom místě, tlačítko má pořád šířku delšího, ať lišta při přepnutí nástroje neposkočí */
+.swap-label { display: inline-grid; }
+.swap-label > span { grid-area: 1 / 1; }
+.swap-label > span + span, .as-sticker .swap-label > span:first-child { visibility: hidden; }
+.as-sticker .swap-label > span + span { visibility: visible; }
 .swatch-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); font-weight: 600; font-size: 14px; }
 .swatch-btn:hover:not(:disabled) { background: var(--hover); }
 .swatch-btn:disabled, .stepper.off { opacity: .45; cursor: default; } /* k nástroji se nehodí (výplň nemá štětec) */
@@ -280,6 +294,10 @@ input[type='range'] { display: block; width: 100%; margin: 6px 0 0; accent-color
 /* hotové přechody: dvě políčka široké, pruhy přechodu a pod nimi název */
 .picker-grid .grad { grid-column: span 3; aspect-ratio: auto; display: grid; gap: 3px; padding: 4px 4px 3px; font-size: 12px; font-weight: 600; line-height: 1.1; color: var(--ink); background: var(--surface); }
 .picker-grid .grad:hover, .picker-grid .grad:focus-visible { transform: none; border-color: var(--accent-text); }
+/* výběr nálepky: větší políčka s obrázky */
+.picker-grid.stickers { grid-template-columns: repeat(auto-fill, minmax(50px, 1fr)); gap: 6px; padding: 8px 16px; }
+.picker-grid .sticker { display: grid; place-items: center; padding: 5px; border-radius: 8px; background: var(--paper); }
+.picker-grid .sticker canvas { width: 100%; aspect-ratio: 1; image-rendering: pixelated; }
 .grad-strip { height: 21px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .2); }
 .picker-hover { margin: 0; padding: 6px 16px 12px; font-size: 13px; color: var(--muted); min-height: 1.5em; }
 .dialog { border: 1px solid var(--line); border-radius: 16px; padding: 0; background: var(--card); color: var(--ink); box-shadow: var(--shadow); width: min(460px, calc(100vw - 24px)); }
@@ -445,8 +463,16 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
   .top-actions .btn { padding: 6px 6px; }
   .top-actions .icon-btn { width: 30px; }
   #theme-toggle { display: none; }
-  .tool-seg button { padding: 6px 6px; }
 }
+/* Devět nástrojů se musí vejít do náhledu i na úzkém telefonu (320 px, složený 280 px). Podle šířky náhledu,
+   ne okna; až za pravidly pro 520 px, jinak by je ta přebila. Tlačítko Barva / Nálepka, rychlé barvy a velikost
+   o pár bodů těsněji, ať jsou na 360 px pořád na dvou řádcích. */
+@container (max-width: 330px) {
+  .paint-opts .swatch-btn { padding-inline: 8px; gap: 6px; }
+  .quick-colors { gap: 3px; }
+}
+@container (max-width: 299px) { .tool-seg button { padding: 6px 6px; } }
+@container (max-width: 259px) { .tool-seg button { padding: 6px 4px; } }
 .touch-only { display: none; }
 @media (hover: none) and (pointer: coarse) { .help-keys { display: none; } .touch-only { display: list-item; } .mouse-only { display: none; } }
 @media (prefers-reduced-motion: reduce) {
