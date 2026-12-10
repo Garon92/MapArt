@@ -1316,6 +1316,20 @@ function fitPeek() {
 }
 
 // U posuvníku jde o jezdec: dráhu náhled zakrýt smí, jezdec ne.
+// Posuvníku, kterým se zrovna táhne, nesmí zakrýt ani hodnotu (číslo vpravo nad ním).
+function activeRects(el) {
+  const rects = [avoidRect(el)];
+  const out = el.type === 'range' && el.id ? document.querySelector(`output[data-for="${el.id}"]`) : null;
+  if (out?.getClientRects().length) rects.push(out.getBoundingClientRect());
+  return rects;
+}
+// Prvek pod prstem: posuvník na iPhonu po klepnutí zaměřený není, náhled by mu jinak neuhnul.
+let peekTouched = null;
+document.addEventListener('pointerdown', (e) => {
+  const t = e.target.closest?.(PEEK_AVOID);
+  peekTouched = t && !t.closest('#peek, .top, dialog') ? t : null;
+  if (peekTouched) queueDodge();
+}, true);
 function avoidRect(el) {
   const r = el.getBoundingClientRect();
   if (el.type !== 'range' || r.width < 60) return r;
@@ -1329,9 +1343,10 @@ function dodgePeek() {
   if (!peekOn || peekDrag || peek.matches(':focus-visible')) return;
   const was = peek.dataset.corner;
   const { top, bottom } = visibleBox();
-  // pole, do kterého se zrovna píše (nebo jezdec, kterým se táhne), nesmí zakrýt ani kouskem
-  const active = document.activeElement;
-  const focused = active?.matches?.(PEEK_AVOID) && !active.closest('#peek, .top, dialog') ? avoidRect(active) : null;
+  // pole, do kterého se zrovna píše (nebo jezdec, kterým se táhne, i s hodnotou), nesmí zakrýt ani kouskem
+  const focusedEl = document.activeElement;
+  const active = focusedEl?.matches?.(PEEK_AVOID) && !focusedEl.closest('#peek, .top, dialog') ? focusedEl : peekTouched?.isConnected ? peekTouched : null;
+  const focused = active ? activeRects(active) : [];
   const targets = [];
   for (const el of document.querySelectorAll(PEEK_AVOID)) {
     if (el.closest('#peek, .top, dialog')) continue;
@@ -1347,7 +1362,7 @@ function dodgePeek() {
     peek.dataset.corner = corner;
     fitPeek();
     const r = peek.getBoundingClientRect();
-    let n = focused && overlap(r, focused) ? 100 : 0;
+    let n = focused.some((f) => overlap(r, f)) ? 100 : 0;
     for (const t of targets) if (overlap(r, t) >= 0.4 * t.width * t.height) n++;
     return n;
   };
@@ -4894,11 +4909,13 @@ async function exportBlob() {
 
 async function exportFile() {
   if (!result) return;
-  download(await exportBlob(), `${baseName()}.mapart.json`);
+  const blob = await exportBlob(), name = `${baseName()}.mapart.json`;
+  download(blob, name);
   const n = state.columns * state.rows;
-  // v telefonu soubor zmizí ve stažených souborech a děti pak neví, kde ho hledat
-  const next = TOUCH ? 'Najdeš ho ve stažených souborech, pošli ho správci serveru.' : 'Teď ho pošli správci serveru.';
-  toast(`Staženo: ${baseName()}.mapart.json (${n} ${plural(n, 'mapa', 'mapy', 'map')}). ${next}`);
+  const what = `Staženo: ${name} (${n} ${plural(n, 'mapa', 'mapy', 'map')}).`;
+  // v telefonu soubor zmizí ve stažených souborech a děti pak neví, kde ho hledat: rovnou ho jde poslat
+  if (TOUCH && canShareFiles) toast(`${what} Je ve stažených souborech. Správci ho pošleš i rovnou, třeba do Discordu.`, { action: { label: 'Poslat…', run: () => shareBlob(blob, name, true) } });
+  else toast(`${what} ${TOUCH ? 'Najdeš ho ve stažených souborech, pošli ho správci serveru.' : 'Teď ho pošli správci serveru.'}`);
 }
 $('#export').addEventListener('click', exportFile);
 
@@ -4908,17 +4925,21 @@ const shareProbe = () => new File(['{}'], 'mapa.mapart.json', { type: 'applicati
 let canShareFiles = false;
 try { canShareFiles = !!navigator.share && !!navigator.canShare?.({ files: [shareProbe()] }); } catch { canShareFiles = false; }
 $('#share').hidden = !canShareFiles;
-$('#share').addEventListener('click', async () => {
-  if (!result) return;
-  const name = `${baseName()}.mapart.json`;
-  const file = new File([await exportBlob()], name, { type: 'application/json' });
+/** Soubor do jiné aplikace přes sdílení v systému; když to nejde, stáhne se (pokud už stažený není). */
+async function shareBlob(blob, name, downloaded = false) {
+  const file = new File([blob], name, { type: 'application/json' });
   try {
     await navigator.share({ files: [file], title: state.item.name.trim() || 'Mapy do Minecraftu' });
   } catch (err) {
     if (err?.name === 'AbortError') return;
+    if (downloaded) { toast('Poslat se nepovedlo. Soubor máš ve stažených souborech, pošli ho odtamtud.', { error: true }); return; }
     download(file, name);
     toast('Poslat se nepovedlo, soubor jsem místo toho stáhl.');
   }
+}
+$('#share').addEventListener('click', async () => {
+  if (!result) return;
+  shareBlob(await exportBlob(), `${baseName()}.mapart.json`);
 });
 $('#download-top').addEventListener('click', exportFile);
 
