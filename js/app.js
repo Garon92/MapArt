@@ -65,6 +65,10 @@ const paintLayer = new Uint8Array(LAYER * LAYER); // 0 = bez úpravy, 1 = průhl
 let paintCount = 0;
 let tool = 'move';
 let brush = 1;
+let gridSnap = false; // štětec kreslí do mřížky po svých velikostech (velké body jako pixel art)
+const BRUSH_KEY = 'mapart-brush';
+try { const b = JSON.parse(localStorage.getItem(BRUSH_KEY) || 'null'); if (b) { brush = Math.min(16, Math.max(1, b.size | 0)); gridSnap = Boolean(b.grid); } } catch { /* soukromé okno */ }
+const saveBrush = () => { try { localStorage.setItem(BRUSH_KEY, JSON.stringify({ size: brush, grid: gridSnap })); } catch { /* jen se nezapamatuje */ } };
 let paintColor = BLACK; // -1 = průhledná
 let result = null;   // { W, H, bytes, rgba, orig, boxes, counts }
 let view = 'result';
@@ -1288,10 +1292,16 @@ function drawOverlay(cw, ch) {
   svg.innerHTML = parts.join('');
   drawSnap();
   updateBrush();
+  updateGrid();
+}
+
+/** Mřížka nad náhledem při kreslení: po bodech od zvětšení 6×, v režimu mřížky po políčkách štětce. */
+function updateGrid() {
   const grid = $('#pixel-grid');
-  const showGrid = tool !== 'move' && viewScale >= 6;
+  const cell = (gridSnap && brush > 1 ? brush : 1) * viewScale;
+  const showGrid = Boolean(result) && tool !== 'move' && cell >= 6;
   grid.hidden = !showGrid;
-  if (showGrid) grid.style.backgroundSize = `${viewScale}px ${viewScale}px`;
+  if (showGrid) grid.style.backgroundSize = `${cell}px ${cell}px`;
 }
 
 // Tlačítko Přepsat u vybraného nápisu: děti klepnou na nápis v náhledu a čekají, že ho přepíšou.
@@ -1395,11 +1405,18 @@ function pixelAt(e) {
 const inside = (q) => q.x >= 0 && q.y >= 0 && q.x < result.W && q.y < result.H;
 const paintValue = () => (tool === 'eraser' ? 0 : paintColor < 0 ? 1 : paintColor);
 
-/** Čtvercový štětec se středem v bodě. */
+/** Levý horní roh štětce: se středem v bodě, v mřížce celé políčko, ve kterém bod leží. */
+function brushCorner(x, y, size) {
+  if (gridSnap && size > 1) return { x: Math.floor(x / size) * size, y: Math.floor(y / size) * size };
+  const o = Math.floor((size - 1) / 2);
+  return { x: x - o, y: y - o };
+}
+
+/** Čtvercový štětec. */
 function stamp(x, y, value) {
-  const o = Math.floor((brush - 1) / 2);
-  const xs = Math.max(0, x - o), ys = Math.max(0, y - o);
-  const y1 = Math.min(result.H, y - o + brush), x1 = Math.min(result.W, x - o + brush);
+  const c = brushCorner(x, y, brush);
+  const xs = Math.max(0, c.x), ys = Math.max(0, c.y);
+  const y1 = Math.min(result.H, c.y + brush), x1 = Math.min(result.W, c.x + brush);
   for (let yy = ys; yy < y1; yy++) {
     const row = yy * LAYER;
     for (let xx = xs; xx < x1; xx++) paintLayer[row + xx] = value;
@@ -1727,6 +1744,8 @@ function updatePaintUi() {
   const painting = tool !== 'move';
   $('#paint-opts').hidden = !painting;
   $('#brush-stepper').hidden = !(tool === 'pencil' || tool === 'eraser');
+  $('#brush-grid').hidden = !(tool === 'pencil' || tool === 'eraser');
+  $('#brush-grid').setAttribute('aria-pressed', String(gridSnap));
   $('#paint-color').hidden = tool === 'eraser';
   $('#paint-swatch').style.background = paintColor < 0 ? '' : rgbCss(inMode(paintColor));
   $('#paint-swatch').classList.toggle('none', paintColor < 0);
@@ -1734,6 +1753,7 @@ function updatePaintUi() {
   $('#paint-clear').hidden = !paintCount;
   viewCanvas.dataset.tool = tool;
   updateBrush();
+  updateGrid();
 }
 
 /** Rámeček štětce pod myší. */
@@ -1753,9 +1773,9 @@ function updateBrush() {
   }
   if (!show) return;
   const size = tool === 'pencil' || tool === 'eraser' ? brush : 1;
-  const o = Math.floor((size - 1) / 2);
-  r.setAttribute('x', hoverPx.x - o);
-  r.setAttribute('y', hoverPx.y - o);
+  const c = brushCorner(hoverPx.x, hoverPx.y, size);
+  r.setAttribute('x', c.x);
+  r.setAttribute('y', c.y);
   r.setAttribute('width', size);
   r.setAttribute('height', size);
 }
@@ -1763,8 +1783,16 @@ function updateBrush() {
 $$('[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
 $$('[data-brush]').forEach((b) => b.addEventListener('click', () => {
   brush = Math.min(16, Math.max(1, brush + Number(b.dataset.brush)));
+  saveBrush();
   updatePaintUi();
 }));
+function toggleGrid() {
+  gridSnap = !gridSnap;
+  saveBrush();
+  updatePaintUi();
+  if (gridSnap && brush < 2) toast(`Mřížka kreslí velké body vedle sebe, štětec zvětši tlačítkem +${TOUCH ? '' : ' (nebo klávesou ])'}. Velikost 8 dá 16 × 16 políček na mapu, jako textura v Minecraftu.`);
+}
+$('#brush-grid').addEventListener('click', toggleGrid);
 $('#paint-color').addEventListener('click', () => {
   pickColor('Barva tužky a výplně', paintColor, (b) => {
     paintColor = b;
@@ -1946,7 +1974,7 @@ function projectTitle() {
   if (skin) return `Postavička ${skin}`;
   const text = clean(state.texts.map((t) => clean(t.text)).filter((t) => /\p{L}{2}/u.test(t) && t !== 'Jméno').join(' · '));
   const file = source && !/^(vlozeny-obrazek|obrazek-z-webu|mapy ze souboru)\./.test(source.name) ? clean(source.name.replace(/\.[a-z0-9]+$/i, '')) : '';
-  return file || text || (source ? 'Obrázek' : 'Bez názvu');
+  return file || text || (source ? 'Obrázek' : paintCount ? 'Kresba' : 'Bez názvu');
 }
 
 function makeThumb() {
@@ -2161,8 +2189,10 @@ document.addEventListener('keydown', (e) => {
   else if (tools[key]) setTool(tools[key]);
   else if (e.key === '[' || e.key === ']') {
     brush = Math.min(16, Math.max(1, brush + (e.key === ']' ? 1 : -1)));
+    saveBrush();
     updatePaintUi();
   }
+  else if (key === 'm') toggleGrid();
   else if (e.key === '+' || e.key === '=') setViewZoom(1);
   else if (e.key === '-') setViewZoom(-1);
   else if (e.key === '0') { autoView = true; layoutView(); }
@@ -4222,7 +4252,24 @@ const TEMPLATES = [
     id: 'blank', name: 'Jen nápis',
     make: () => ({ background: PAPER, texts: [T('Ahoj!', 0.5, 3, C.black)] }),
   },
+  {
+    // prázdná bílá mapa, tužka a mřížka 16 × 16 (jako textura v Minecraftu)
+    id: 'draw', name: 'Kreslení', draw: true,
+    make: () => ({ background: C.snow, texts: [] }),
+  },
 ];
+
+/** Dlaždice Kreslení: mřížka a srdce z velkých bodů, ať je hned vidět, co se tu dělá. */
+function drawTileHint(ctx) {
+  const heart = glyph('♥');
+  const h = Math.max(...heart.px.map((p) => p[1])) + 1;
+  const cell = 8; // políčka mřížky 16 × 16, srdce sedí do nich
+  const ox = Math.floor((64 - (heart.w * cell) / 2) / cell) * cell, oy = Math.floor((64 - (h * cell) / 2) / cell) * cell;
+  ctx.fillStyle = rgbCss(C.red);
+  for (const [x, y] of heart.px) ctx.fillRect(ox + x * cell, oy + y * cell, cell, cell);
+  ctx.fillStyle = 'rgb(0 0 0 / .14)';
+  for (let i = cell; i < 128; i += cell) { ctx.fillRect(i, 0, 1, 128); ctx.fillRect(0, i, 128, 1); }
+}
 
 const templateState = (tpl) => sanitize({ ...defaults(), ...tpl.make() });
 
@@ -4241,6 +4288,7 @@ function renderTemplates() {
     const c = document.createElement('canvas');
     c.width = W; c.height = H;
     c.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), W, H), 0, 0);
+    if (tpl.draw) drawTileHint(c.getContext('2d'));
     const label = document.createElement('span');
     label.textContent = tpl.name;
     b.append(c, label);
@@ -4263,6 +4311,15 @@ function startTemplate(tpl) {
   render();
   resetHistory();
   saveNow();
+  if (tpl.draw) {
+    // velké body 8 × 8: na jednu mapu 16 × 16 políček a na telefonu se dobře trefují prstem
+    brush = 8;
+    gridSnap = true;
+    saveBrush();
+    setTool('pencil');
+    toast(`Kresli ${TOUCH ? 'prstem' : 'myší'} po velkých bodech. Barvu vybereš tlačítkem Barva, menší body tlačítkem −, Mřížka je řadí vedle sebe.`, undoAction(prev));
+    return;
+  }
   toast(TOUCH
     ? `Šablona ${tpl.name}: vybraný nápis přepíšeš tlačítkem Přepsat pod ním, obrázek přidáš v části Obrázek.`
     : `Šablona ${tpl.name}: texty přepíšeš v části Nápisy, obrázek přidáš v části Obrázek.`, undoAction(prev));

@@ -136,6 +136,7 @@
             <button class="template" type="button" data-template="shop" disabled><span class="template-ph"></span><span>Obchod</span></button>
             <button class="template" type="button" data-template="warning" disabled><span class="template-ph"></span><span>Pozor</span></button>
             <button class="template" type="button" data-template="blank" disabled><span class="template-ph"></span><span>Jen nápis</span></button>
+            <button class="template" type="button" data-template="draw" disabled><span class="template-ph"></span><span>Kreslení</span></button>
           </div>
           <ol class="steps">
             <li><strong>Obrázek nebo šablona.</strong> Fotka, kresba, nebo přání s nápisem.</li>
@@ -174,6 +175,7 @@
           <div class="paint-opts" id="paint-opts" hidden>
             <button class="swatch-btn" type="button" id="paint-color" title="Barva tužky a výplně"><span class="swatch" id="paint-swatch"></span>Barva</button>
             <span class="stepper mini" id="brush-stepper" title="Velikost štětce v bodech (klávesy [ a ])"><button type="button" data-brush="-1" aria-label="Menší štětec">−</button><output id="brush-out">1</output><button type="button" data-brush="1" aria-label="Větší štětec">+</button></span>
+            <button class="swatch-btn" type="button" id="brush-grid" aria-pressed="false" title="Mřížka: štětec kreslí velké body přesně vedle sebe, jako pixel art (klávesa M)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M9.2 3.5v17M14.8 3.5v17M3.5 9.2h17M3.5 14.8h17"/></svg>Mřížka</button>
           </div>
           <button class="btn small ghost" type="button" id="paint-clear" hidden>Smazat kreslení</button>
         </div>
@@ -508,6 +510,7 @@
           <tr><td><kbd>F</kbd></td><td>Najít barvu kliknutím do obrázku (Použité barvy)</td></tr>
           <tr><td><kbd>Shift</kbd> + klik</td><td>Rovná čára tužkou nebo gumou od posledního bodu</td></tr>
           <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Menší a větší štětec</td></tr>
+          <tr><td><kbd>M</kbd></td><td>Mřížka: štětec kreslí velké body vedle sebe (pixel art)</td></tr>
           <tr><td>Šipky, se <kbd>Shift</kbd> o 8</td><td>Posun vybraného nápisu nebo obrázku o bod (klikni nejdřív do náhledu), při porovnání posun dělicí čáry</td></tr>
           <tr><td><kbd data-del>Delete</kbd></td><td>Smazat vybraný nápis</td></tr>
           <tr><td><kbd>Esc</kbd></td><td>Zrušit výběr nápisu nebo hledání barvy</td></tr>
