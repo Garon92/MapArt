@@ -1281,6 +1281,7 @@ function drawOverlay(cw, ch) {
     const p = 2 * k;
     parts.push(`<rect class="sel" x="${box.x0 - p}" y="${box.y0 - p}" width="${box.x1 - box.x0 + 2 * p}" height="${box.y1 - box.y0 + 2 * p}"/>`);
   }
+  placeTextEdit(box && view !== 'frames' && view !== 'compare' && tool === 'move' && !drag ? box : null, cw / result.W, cw, ch);
   parts.push('<g id="line-preview" style="display:none"><line class="ruler-b"/><line class="ruler-w"/></g>');
   parts.push('<rect id="brush" class="brush" x="0" y="0" width="1" height="1" style="display:none"/>');
   svg.innerHTML = parts.join('');
@@ -1290,6 +1291,34 @@ function drawOverlay(cw, ch) {
   grid.hidden = !showGrid;
   if (showGrid) grid.style.backgroundSize = `${viewScale}px ${viewScale}px`;
 }
+
+// Tlačítko Přepsat u vybraného nápisu: děti klepnou na nápis v náhledu a čekají, že ho přepíšou.
+// Pole s textem je jinak až dole v části Nápisy. Tlačítko je pod nápisem (nebo nad ním, když dole
+// není místo) a smí přesahovat do okraje kolem map, ne dál, ať náhled nezačne rolovat.
+const textEdit = $('#text-edit');
+function placeTextEdit(box, s, cw, ch) {
+  textEdit.hidden = !box;
+  if (!box) return;
+  const bw = textEdit.offsetWidth, bh = textEdit.offsetHeight;
+  const cx = Math.min(Math.max(((box.x0 + box.x1) / 2) * s, bw / 2 - 12), cw - bw / 2 + 12);
+  let top = (box.y1 + 2) * s + 6;
+  if (top + bh > ch + 12) top = (box.y0 - 2) * s - 6 - bh;
+  if (top < -12) top = Math.min(ch + 12, box.y1 * s) - bh - 4; // velký nápis přes celou mapu: dovnitř dolů
+  top = Math.min(Math.max(top, -12), ch + 12 - bh); // nápis vytažený mimo mapy: tlačítko zůstane u okraje
+  textEdit.style.left = `${Math.round(cx)}px`;
+  textEdit.style.top = `${Math.round(top)}px`;
+}
+
+/** Otevře pole s textem nápisu a označí text, ať se dá rovnou psát (na telefonu vyjede klávesnice). */
+function editText(i) {
+  const area = $(`.text-card[data-i="${i}"] textarea`);
+  if (!area) return;
+  $('#texts-section').open = true;
+  area.focus({ preventScroll: true });
+  area.setSelectionRange(0, area.value.length);
+  area.closest('.text-card').scrollIntoView({ block: 'center', behavior: smooth() });
+}
+textEdit.addEventListener('click', () => { if (selected >= 0) editText(selected); });
 
 function defaultInfo() {
   if (!result) return '';
@@ -1589,6 +1618,7 @@ function endPointer(e) {
     drag = null;
     viewCanvas.classList.remove('dragging');
     if (moved) changed();
+    if (result) layoutView(); // tlačítko Přepsat se při tažení schová
   }
 }
 
@@ -1629,7 +1659,10 @@ viewCanvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 viewCanvas.addEventListener('dblclick', (e) => {
-  if (tool !== 'move' || !source || !result || view === 'compare' || hitText(toPx(e)) >= 0) return;
+  if (tool !== 'move' || !result || view === 'compare') return;
+  const hit = hitText(toPx(e));
+  if (hit >= 0) { editText(hit); return; } // dvojklik na nápis: přepsat
+  if (!source) return;
   Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0 });
   syncZoomControl();
   requestRender();
@@ -1726,6 +1759,11 @@ viewCanvas.addEventListener('keydown', (e) => {
       requestRender();
       changed();
     } } });
+    return;
+  }
+  if (selected >= 0 && e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    editText(selected);
     return;
   }
   const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
@@ -3426,8 +3464,15 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
+// Název souboru podle mapy (název předmětu, jméno obrázku, jinak nápisy): ze šablony tak místo
+// mapart.mapart.json vyjde třeba vsechno-nejlepsi-kuba.mapart.json a správce soubory od dětí rozliší.
+const GENERIC_TITLES = ['Bez názvu', 'Obrázek'];
+function fileTitle() {
+  const t = projectTitle();
+  return GENERIC_TITLES.includes(t) ? '' : t;
+}
 function baseName() {
-  return slug(state.item.name || (source?.name ?? '').replace(/\.[a-z0-9]+$/i, '') || 'mapart');
+  return slug(fileTitle() || 'mapart');
 }
 
 /** Hotový soubor s mapami a s projektem, ať jde zase otevřít. */
@@ -3435,7 +3480,7 @@ async function exportBlob() {
   await fresh();
   commit();
   const file = buildFile({
-    title: state.item.name.trim() || source?.name || 'MapArt',
+    title: fileTitle() || source?.name || 'MapArt',
     item: { name: state.item.name.trim(), nameColor: state.item.nameColor, lore: loreLines() },
     player: state.player,
     columns: state.columns,
@@ -4149,7 +4194,9 @@ function startTemplate(tpl) {
   render();
   resetHistory();
   saveNow();
-  toast(`Šablona ${tpl.name}: texty přepíšeš v části Nápisy, obrázek přidáš v části Obrázek.`, undoAction(prev));
+  toast(TOUCH
+    ? `Šablona ${tpl.name}: vybraný nápis přepíšeš tlačítkem Přepsat pod ním, obrázek přidáš v části Obrázek.`
+    : `Šablona ${tpl.name}: texty přepíšeš v části Nápisy, obrázek přidáš v části Obrázek.`, undoAction(prev));
   if (selected >= 0 && matchMedia('(min-width: 901px)').matches) {
     // jméno (v obchodu zboží) je to první, co se v šabloně mění
     const area = $(`.text-card[data-i="${selected}"] textarea`);

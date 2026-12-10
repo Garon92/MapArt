@@ -175,6 +175,7 @@ button { cursor: pointer; }
 #view.dragging { cursor: grabbing; }
 #view[data-tool='pencil'], #view[data-tool='eraser'], #view[data-tool='fill'], #view[data-tool='picker'] { cursor: crosshair; }
 #view.pan { cursor: grab; }
+.text-edit { position: absolute; z-index: 2; transform: translateX(-50%); gap: 5px; white-space: nowrap; line-height: 1.2; box-shadow: 0 2px 8px rgb(0 0 0 / .3); } /* přepsání vybraného nápisu rovnou z náhledu */
 .pixel-grid { position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(to right, rgb(0 0 0 / .16) 1px, transparent 1px), linear-gradient(to bottom, rgb(0 0 0 / .16) 1px, transparent 1px); }
 #overlay .brush { fill: none; stroke: #fff; stroke-width: 1.5px; vector-effect: non-scaling-stroke; mix-blend-mode: difference; }
 .canvas-wrap.wall.real-wall { background-image: var(--wall-tex); background-position: var(--wx) var(--wy); } /* zeď z bloků: kresba sama ukáže kostky */

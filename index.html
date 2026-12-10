@@ -178,6 +178,7 @@
             <canvas id="view" tabindex="0" aria-label="Náhled map. Tažením posuneš obrázek nebo nápis, šipkami o jeden bod. Nástroji nad náhledem jde kreslit po bodech."></canvas>
             <div class="pixel-grid" id="pixel-grid" hidden></div>
             <svg id="overlay" aria-hidden="true"></svg>
+            <button class="btn small primary text-edit" type="button" id="text-edit" hidden title="Přepsat vybraný nápis (dvojklik na nápis nebo Enter)"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/><path d="m14.5 5.5 3 3"/></svg>Přepsat</button>
           </div>
         </div>
         <div class="view-foot">
@@ -298,7 +299,7 @@
       <details open id="texts-section">
         <summary>Nápisy</summary>
         <div id="texts"></div>
-        <p class="hint">Nápis vyber kliknutím a táhni ho v náhledu, šipkami ho posuneš o jeden bod (se Shiftem o osm).</p>
+        <p class="hint">Nápis vyber kliknutím a táhni ho v náhledu, šipkami ho posuneš o jeden bod (se Shiftem o osm). Přepíšeš ho tlačítkem Přepsat pod ním nebo dvojklikem.</p>
         <button class="btn small" type="button" id="add-text">+ Přidat nápis</button>
       </details>
 
@@ -506,6 +507,7 @@
           <tr><td>Šipky, se <kbd>Shift</kbd> o 8</td><td>Posun vybraného nápisu nebo obrázku o bod (klikni nejdřív do náhledu), při porovnání posun dělicí čáry</td></tr>
           <tr><td><kbd data-del>Delete</kbd></td><td>Smazat vybraný nápis</td></tr>
           <tr><td><kbd>Esc</kbd></td><td>Zrušit výběr nápisu nebo hledání barvy</td></tr>
+          <tr><td>Dvojklik na nápis, <kbd>Enter</kbd> u vybraného</td><td>Přepsat nápis (na telefonu tlačítko Přepsat pod ním)</td></tr>
           <tr><td>Dvojklik do náhledu</td><td>Obrázek zpátky na výchozí výřez</td></tr>
         </tbody>
         <tbody>
