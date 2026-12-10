@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BASE_COLORS, COLORS, PALETTE_MODES, RGBA32, colorOfByte, isValidByte, shadeRgb, colorsForMode } from '../js/palette.js';
-import { quantize, nearestByte, adjust, applyTextMask, splitTiles, bytesToRgba, colorCounts, topColorShare, MAP, DITHERS, KERNELS, ORDERED } from '../js/convert.js';
+import { quantize, nearestByte, gradientStops, oklab, adjust, applyTextMask, splitTiles, bytesToRgba, colorCounts, topColorShare, MAP, DITHERS, KERNELS, ORDERED } from '../js/convert.js';
 import { crc32, toBase64, fromBase64, buildFile, parseFile, joinTiles } from '../js/format.js';
 import { STICKERS, STICKER_DEFS, STICKER_SIZE } from '../js/stickers.js';
 
@@ -559,4 +559,31 @@ test('nálepky: 16 × 16 bodů, každý znak má v legendě platnou barvu a nic 
     const filled = s.px.filter(Boolean).length;
     assert.ok(filled > 40 && filled < 256, `${s.id}: ${filled} bodů`);
   }
+});
+
+test('vlastní přechod: krajní barvy, mezi nimi jiné barvy palety a jas jedním směrem', () => {
+  const L = (b) => oklab(...colorOfByte(b).rgb)[0];
+  // oheň → žlutá, sníh → modrá, černá → oheň, sníh → černá, žlutá → modrá, modrá → listí, limetková → růžová
+  const pairs = [[4, 18], [8, 25], [29, 4], [8, 29], [18, 25], [25, 7], [19, 20]];
+  for (const mode of Object.keys(PALETTE_MODES)) {
+    const ok = new Set(colorsForMode(mode).map((c) => c.byte));
+    const shade = PALETTE_MODES[mode].shades.includes(2) ? 2 : 1;
+    for (const [a, z] of pairs) {
+      const top = a * 4 + shade, bottom = z * 4 + shade;
+      const s = gradientStops(mode, top, bottom);
+      const name = `${mode} ${colorOfByte(top).name} → ${colorOfByte(bottom).name}: ${s.map((b) => colorOfByte(b).name).join(', ')}`;
+      assert.equal(s[0], top, name);
+      assert.equal(s.at(-1), bottom, name);
+      assert.ok(s.length >= 2 && s.length <= 5, name);
+      assert.equal(new Set(s).size, s.length, name);
+      assert.ok(s.every((b) => ok.has(b)), name);
+      const dir = Math.sign(L(bottom) - L(top));
+      for (let i = 1; i < s.length; i++) assert.ok((L(s[i]) - L(s[i - 1])) * dir > -0.031, `${name}: jas skáče`);
+    }
+    const one = 8 * 4 + shade;
+    assert.deepEqual(gradientStops(mode, one, one), [one]);
+  }
+  // vzdálené barvy dostanou mezistupně, blízké ne
+  assert.ok(gradientStops('all', 8 * 4 + 2, 29 * 4 + 2).length >= 4);
+  assert.equal(gradientStops('all', 20 * 4 + 2, 20 * 4 + 1).length, 2);
 });

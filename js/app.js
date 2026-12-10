@@ -1,6 +1,6 @@
 // MapArt: obrázek na mapy do Minecraftu. Všechno běží v prohlížeči, obrázek nikam neodchází.
 import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, RGBA32, colorOfByte } from './palette.js';
-import { MAP, DITHERS, quantize, adjust, sharpen, cutBackground, nearestByte, bytesToRgba, paintText, colorCounts, topColorShare } from './convert.js';
+import { MAP, DITHERS, quantize, adjust, sharpen, cutBackground, nearestByte, gradientStops, bytesToRgba, paintText, colorCounts, topColorShare } from './convert.js';
 import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
 import { pixelTextMask, missingChars, glyph, SYMBOL_GROUPS, LINE, CAP } from './pixelfont.js';
 import { LAYER, encodeLayer, decodeLayer, line, region, ellipse, rectOutline, constrain } from './paint.js';
@@ -29,8 +29,8 @@ const rainbowBytes = (mode) => {
 // Přechod v písmenech: shora jedna barva, dolů druhá, mezi nimi nejbližší barvy palety. Každý řádek nápisu
 // má přechod zvlášť přes výšku verzálek, čárky nad písmeny mají horní barvu a ocásky (j, y) dolní.
 const GRADIENT = 'gradient';
-// Stupně jsou vybrané ručně z palety (bajty mapy, id × 4 + odstín), shora dolů. Dopočítané mezibarvy
-// by u některých dvojic vedly přes šedou (bílá → modrá), ručně to jsou pěkné pásy jako v pixel artu.
+// Stupně jsou vybrané ručně z palety (bajty mapy, id × 4 + odstín), shora dolů, ať jsou to pěkné pásy
+// jako v pixel artu. Vlastní přechod (jiné dvě barvy) dopočítá stupně gradientStops v convert.js.
 const GRADIENTS = [
   ['Oheň', [18 * 4 + 2, 30 * 4 + 1, 15 * 4 + 2, 4 * 4 + 2]],                // žlutá, zlato, oranžová, oheň
   ['Zlato', [30 * 4 + 2, 30 * 4 + 1, 40 * 4 + 2, 37 * 4 + 2]],              // zlato, žlutá a oranžová terakota
@@ -2885,7 +2885,7 @@ function syncPanel() {
   $('#bg-color').setAttribute('aria-pressed', String(state.background >= 0));
   const bgGrad = state.background >= 0 && state.background2 >= 0;
   $('#bg-swatch').style.background = state.background < 0 ? '' : bgGrad ? gradientCss(state.background, state.background2) : rgbCss(inMode(state.background));
-  $('#bg-color').title = bgGrad ? `Pozadí: přechod ${gradientName(state.background, state.background2) ?? ''}`.trim() : '';
+  $('#bg-color').title = bgGrad ? `Pozadí: přechod ${gradientName(state.background, state.background2) ?? 'vlastní'}` : '';
   $('#bg-swatch').classList.toggle('none', state.background < 0);
   $('#border-out').textContent = state.borderWidth ? String(state.borderWidth) : 'bez';
   $('#border-swatch').style.background = rgbCss(inMode(state.borderColor));
@@ -3230,31 +3230,35 @@ function gradientBytes(mode, top, bottom) {
   const key = `${mode} ${top} ${bottom}`;
   let lut = gradCache.get(key);
   if (lut) return lut;
-  const stops = gradientPreset(top, bottom)?.[1];
-  const a = colorOfByte(inModeOf(mode, top)).rgb, b = colorOfByte(inModeOf(mode, bottom)).rgb;
-  lut = Array.from({ length: 255 }, (_, k) => {
-    const f = k / 254;
-    // hotový přechod: stejně vysoké pásy jeho stupňů; jiné dvojice barev: nejbližší barvy mezi krajními
-    if (stops) return inModeOf(mode, stops[Math.min(stops.length - 1, Math.floor(f * stops.length))]);
-    return nearestByte(mode, ...a.map((v, j) => Math.round(v + (b[j] - v) * f)));
-  });
+  // stejně vysoké pásy stupňů přechodu
+  const stops = gradStops(mode, top, bottom);
+  lut = Array.from({ length: 255 }, (_, k) => stops[Math.min(stops.length - 1, Math.floor((k / 254) * stops.length))]);
   gradCache.set(key, lut);
   return lut;
 }
 
-/** Barvy pásů přechodu shora dolů v současné paletě (stejné sousední sloučené). */
-function gradientBands(top, bottom) {
-  const lut = gradientBytes(state.mode, top, bottom);
-  const n = gradientPreset(top, bottom)?.[1].length ?? 7;
-  const all = Array.from({ length: n }, (_, r) => lut[gradLevel((r + 0.5) / n) - 1]);
-  return all.filter((b, i) => b !== all[i - 1]);
+/** Stupně přechodu shora dolů v paletě režimu: hotový přechod, nebo dopočítané z krajních barev. */
+function gradStops(mode, top, bottom) {
+  const preset = gradientPreset(top, bottom)?.[1];
+  return preset ? preset.map((b) => inModeOf(mode, b)) : gradientStops(mode, inModeOf(mode, top), inModeOf(mode, bottom));
 }
 
-/** Přechod jako vodorovné pruhy (políčko s barvou, volba v nabídce barev). */
-function gradientCss(top, bottom) {
+/** Barvy pásů přechodu shora dolů v současné paletě (stejné sousední sloučené). */
+function gradientBands(top, bottom) {
+  return gradStops(state.mode, top, bottom).filter((b, i, all) => b !== all[i - 1]);
+}
+
+/** Názvy barev přechodu shora dolů, třeba „oheň → oranžová → žlutá“. */
+function bandNames(top, bottom) {
+  const names = gradientBands(top, bottom).map((b) => colorOfByte(b).name);
+  return names.filter((n, i) => n !== names[i - 1]).join(' → ');
+}
+
+/** Přechod jako pruhy (políčko s barvou, volba v nabídce barev); malý proužek ho ukazuje zleva doprava. */
+function gradientCss(top, bottom, dir = 'to bottom') {
   const bands = gradientBands(top, bottom), n = bands.length;
   const stops = bands.map((b, r) => `${rgbCss(b)} ${((r * 100) / n).toFixed(1)}% ${(((r + 1) * 100) / n).toFixed(1)}%`);
-  return `linear-gradient(to bottom, ${stops.join(', ')})`;
+  return `linear-gradient(${dir}, ${stops.join(', ')})`;
 }
 
 /** Název hotového přechodu s těmito krajními barvami, jinak null. */
@@ -3335,7 +3339,7 @@ function textCard(t, i) {
   showSize($('[data-k="size"]', el), t);
   $('[data-k="effect"]', el).value = t.effect;
   $('[data-pick="color"] .swatch', el).style.background = t.fill === RAINBOW ? rainbowCss() : t.fill === GRADIENT ? gradientCss(t.color, t.color2) : rgbCss(inMode(t.color));
-  $('[data-pick="color"]', el).title = t.fill === RAINBOW ? 'Písmena: duha' : t.fill === GRADIENT ? `Písmena: přechod ${gradientName(t.color, t.color2) ?? ''}`.trim() : '';
+  $('[data-pick="color"]', el).title = t.fill === RAINBOW ? 'Písmena: duha' : t.fill === GRADIENT ? `Písmena: přechod ${gradientName(t.color, t.color2) ?? 'vlastní'}` : '';
   $('[data-pick="effectColor"] .swatch', el).style.background = rgbCss(inMode(t.effectColor));
   syncEffect(el, t);
   syncAlign(el, t);
@@ -3797,8 +3801,7 @@ function pickColor(title, current, onPick, { transparent = false, rainbow = fals
       if (cur?.grad && gradientName(...cur.grad) === name) g.classList.add('on');
       const value = { grad: [top, bottom] };
       const show = (test) => {
-        const names = gradientBands(top, bottom).map((b) => colorOfByte(b).name);
-        hover.textContent = `Přechod ${name} shora dolů: ${names.filter((n, i) => n !== names[i - 1]).join(' → ')}`;
+        hover.textContent = `Přechod ${name} shora dolů: ${bandNames(top, bottom)}`;
         if (test) tryOn(value);
       };
       g.addEventListener('pointerenter', (e) => show(e.pointerType === 'mouse'));
@@ -3806,6 +3809,32 @@ function pickColor(title, current, onPick, { transparent = false, rainbow = fals
       g.addEventListener('click', () => choose(value));
       grid.append(g);
     }
+    // vlastní přechod: barvu nahoře a dole vybere dítě samo, mezistupně se doplní z palety
+    const own = cur?.grad && !gradientName(...cur.grad) ? cur.grad : null;
+    const o = document.createElement('button');
+    o.type = 'button';
+    o.className = 'none own-grad';
+    if (own) {
+      const strip = document.createElement('span');
+      strip.className = 'rainbow-strip';
+      strip.setAttribute('aria-hidden', 'true');
+      strip.style.background = gradientCss(...own, '90deg');
+      o.append(strip);
+      o.classList.add('on');
+    }
+    o.append(own ? 'Vlastní přechod: jiné barvy…' : 'Vlastní přechod ze dvou barev…');
+    const show = () => {
+      hover.textContent = own ? `Vlastní přechod shora dolů: ${bandNames(...own)}. ${TOUCH ? 'Klepnutím' : 'Kliknutím'} vybereš jiné barvy.` : 'Vybereš barvu nahoře, pak dole a mezi ně se doplní barvy palety.';
+    };
+    o.addEventListener('pointerenter', show);
+    o.addEventListener('focus', show);
+    o.addEventListener('click', () => {
+      // začne z barev současného přechodu, nebo z vybrané barvy
+      const start = cur?.grad ?? (typeof cur === 'number' && cur >= 0 ? [cur, cur] : null);
+      dlg.addEventListener('close', () => ownGradient(start, onPick, preview), { once: true });
+      dlg.close();
+    });
+    grid.append(o);
   }
   for (const [id] of BASE_COLORS) {
     for (const sh of shades) {
@@ -3828,6 +3857,25 @@ function pickColor(title, current, onPick, { transparent = false, rainbow = fals
   dlg.showModal();
   (grid.querySelector('.on') ?? grid.firstElementChild)?.focus();
   opening = false;
+}
+
+/**
+ * Vlastní přechod ve dvou krocích: barva nahoře, pak dole. Myší se přechod zkouší rovnou v náhledu
+ * (v prvním kroku se zbytkem původního přechodu), zavření bez výběru vrátí původní stav.
+ */
+function ownGradient(start, onPick, preview) {
+  const [top0, bottom0] = start ?? [];
+  let dirty = false, done = false;
+  const pv = preview && ((v) => { dirty = v !== null; preview(v); });
+  pickColor('Vlastní přechod 1/2: barva nahoře', top0 ?? -1, (top) => {
+    $('#picker').addEventListener('close', () => {
+      pickColor('Vlastní přechod 2/2: barva dole', bottom0 ?? top, (bottom) => {
+        done = true;
+        onPick({ grad: [top, bottom] });
+      }, { preview: pv && ((b) => pv(b === null ? null : { grad: [top, b] })) });
+      $('#picker').addEventListener('close', () => { if (!done && dirty) pv(null); }, { once: true });
+    }, { once: true });
+  }, { preview: pv && ((b) => pv(b === null ? null : { grad: [b, bottom0 ?? b] })) });
 }
 
 // šipky v mřížce barev: vlevo a vpravo o políčko, nahoru a dolů na nejbližší políčko v sousední řadě

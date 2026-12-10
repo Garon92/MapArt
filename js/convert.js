@@ -1,5 +1,5 @@
 // Převod obrázku na barvy mapy. Čisté funkce bez DOMu, takže je pouštějí i testy v Node.
-import { PALETTE_MODES, COLORS, RGBA32 } from './palette.js';
+import { PALETTE_MODES, COLORS, RGBA32, colorOfByte } from './palette.js';
 
 export const MAP = 128;
 
@@ -85,6 +85,48 @@ function nearestIn(t, r, g, b) {
 /** Nejbližší barva mapy (bajt) pro RGB 0–255. Deterministické: nezávisí na pořadí volání. */
 export function nearestByte(mode, r, g, b, exclude = []) {
   return nearestIn(paletteTable(mode, exclude), r, g, b);
+}
+
+// ---------- vlastní přechod ze dvou barev ----------
+/**
+ * Stupně přechodu shora dolů: krajní barvy (bajty, obě už v paletě režimu) a mezi nimi až tři barvy palety
+ * nejblíž cestě v OkLCh (jas, sytost a odstín: doplňkové barvy tak jdou přes duhu, ne přes šedou). Jas jde
+ * jedním směrem, ať pásy neskáčou světlá, tmavá, světlá; když blízko cesty nic není, mezistupeň se vynechá.
+ * Obyčejné míchání RGB by z palety vybíralo barvy, které přeskakují sem a tam (sníh, pavučina, sníh…).
+ */
+export function gradientStops(mode, top, bottom) {
+  if (top === bottom) return [top];
+  const { list, lab } = paletteTable(mode);
+  const A = oklab(...colorOfByte(top).rgb), Z = oklab(...colorOfByte(bottom).rgb);
+  const dist = Math.hypot(A[0] - Z[0], A[1] - Z[1], A[2] - Z[2]);
+  const n = Math.min(3, Math.round(dist / 0.1)); // blízké barvy mezistupně nepotřebují
+  const lch = ([l, a, b]) => [l, Math.hypot(a, b), Math.atan2(b, a)];
+  const P = lch(A), Q = lch(Z);
+  if (P[1] < 0.03) P[2] = Q[2]; // šedá nemá odstín, vezme si ho od druhé barvy
+  if (Q[1] < 0.03) Q[2] = P[2];
+  let dh = Q[2] - P[2];
+  if (dh > Math.PI) dh -= 2 * Math.PI;
+  else if (dh < -Math.PI) dh += 2 * Math.PI;
+  const stops = [top];
+  let prevL = A[0];
+  for (let k = 1; k <= n; k++) {
+    const f = k / (n + 1);
+    const l = P[0] + (Q[0] - P[0]) * f, c = P[1] + (Q[1] - P[1]) * f, h = P[2] + dh * f;
+    const T = [l, c * Math.cos(h), c * Math.sin(h)];
+    const lo = Math.min(prevL, Z[0]) - 0.03, hi = Math.max(prevL, Z[0]) + 0.03;
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i].byte, li = lab[i * 3];
+      if (b === bottom || stops.includes(b) || li < lo || li > hi) continue;
+      const d = (li - T[0]) ** 2 + (lab[i * 3 + 1] - T[1]) ** 2 + (lab[i * 3 + 2] - T[2]) ** 2;
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best < 0 || Math.sqrt(bestD) > Math.max(0.06, dist / (n + 1))) continue;
+    stops.push(list[best].byte);
+    prevL = lab[best * 3];
+  }
+  stops.push(bottom);
+  return stops;
 }
 
 // ---------- úpravy obrázku (na místě, RGBA) ----------
