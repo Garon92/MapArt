@@ -295,7 +295,9 @@ function buildMips(img) {
     h = Math.max(1, Math.round(h / 2));
     const c = document.createElement('canvas');
     c.width = w; c.height = h;
-    const x = c.getContext('2d');
+    // kopie v paměti počítače, ne v grafické kartě: tam zmenšení záviselo na tom, co stránka dělala předtím,
+    // a stejný obrázek se stejným nastavením po znovunačtení stránky vycházel o pár bodů jinak
+    const x = c.getContext('2d', { willReadFrequently: true });
     x.imageSmoothingEnabled = true;
     x.imageSmoothingQuality = 'high';
     x.drawImage(cur, 0, 0, w, h);
