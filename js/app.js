@@ -3602,8 +3602,10 @@ function stackFigure(st, fw, fh) {
 
 // ---------- šablony ----------
 // Barvy jsou bajty mapy (id × 4 + odstín, viz js/palette.js).
-const C = { snow: 34, black: 118, sand: 10, quartz: 58, pink: 82, red: 114, gold: 122, leaves: 28, brown: 106, blue: 102, sky: 70, purple: 98, oak: 54, yellow: 74, diamond: 126 };
+const C = { snow: 34, black: 118, sand: 10, quartz: 58, pink: 82, red: 114, gold: 122, leaves: 28, brown: 106, blue: 102, sky: 70, purple: 98, oak: 54, yellow: 74, diamond: 126, night: 100 };
 const T = (text, y, size, color, more = {}) => ({ text, y, size, color, effect: 'none', ...more });
+// PF (pour féliciter) na příští rok, v listopadu a prosinci už na ten nový
+const pfYear = () => { const d = new Date(); return d.getFullYear() + (d.getMonth() >= 10 ? 1 : 0); };
 const TEMPLATES = [
   {
     id: 'birthday', name: 'Přání',
@@ -3617,6 +3619,13 @@ const TEMPLATES = [
     make: () => ({
       background: C.leaves, borderWidth: 3, borderColor: C.gold,
       texts: [T('★ ★ ★', 0.18, 2, C.gold), T('Veselé\nVánoce', 0.5, 2, C.snow, { effect: 'shadow', effectColor: C.black }), T('Jméno', 0.83, 2, C.gold)],
+    }),
+  },
+  {
+    id: 'pf', name: 'PF',
+    make: () => ({
+      background: C.night, borderWidth: 2, borderColor: C.snow,
+      texts: [T('❄ ❄ ❄', 0.18, 2, C.snow), T(`PF ${pfYear()}`, 0.5, 3, C.gold, { effect: 'shadow', effectColor: C.black }), T('Jméno', 0.82, 2, C.snow)],
     }),
   },
   {

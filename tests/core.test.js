@@ -173,7 +173,9 @@ test('pixelové písmo: všechny znaky z nabídky a jejich emoji', async () => {
   assert.deepEqual(glyph('🍰'), glyph('🎂'));
   assert.deepEqual(glyph('🏠'), glyph('⌂'));
   assert.deepEqual(glyph('❌'), glyph('✖'));
-  assert.deepEqual(missingChars('☀️ ⚠️ ✉️ 🗡 🌸 🎁'), []);
+  assert.deepEqual(missingChars('☀️ ⚠️ ✉️ 🗡 🌸 🎁 ❄️ 🎄'), []);
+  assert.deepEqual(glyph('❆'), glyph('❄'));
+  assert.deepEqual(glyph('🌲'), glyph('🎄'));
 });
 
 test('obrys a stín kolem písmen', async () => {
