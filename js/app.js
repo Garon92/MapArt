@@ -2424,6 +2424,7 @@ new ResizeObserver(() => { if (autoView) layoutView(); else if (view === 'frames
 // ---------- historie (zpět / znovu) ----------
 let past = [];
 let future = [];
+let fromTemplate = false; // mapa je čerstvě ze šablony (viz untouchedTemplate)
 let snap = null;
 let commitTimer = 0;
 let saveTimer = 0;
@@ -2433,6 +2434,7 @@ function snapshot() {
 }
 
 function resetHistory() {
+  fromTemplate = false;
   past = [];
   future = [];
   snap = snapshot();
@@ -2490,6 +2492,9 @@ function askPersist() {
 
 // ---------- rozdělané mapy ----------
 let archiveTimer = 0;
+// Mapa ze šablony, na kterou se ještě nesáhlo, se do Rozdělaných neukládá: stejná jde jedním klepnutím
+// otevřít znovu a seznam by se plnil nezměněnými přáními a prázdnými kresbami „Bez názvu“.
+const untouchedTemplate = () => fromTemplate && !source && !past.length && snapshot() === snap;
 function scheduleArchive() {
   clearTimeout(archiveTimer);
   archiveTimer = setTimeout(archiveNow, 1200);
@@ -2499,6 +2504,7 @@ function scheduleArchive() {
 async function archiveNow() {
   clearTimeout(archiveTimer);
   if ($('#viewer').hidden) return;
+  if (untouchedTemplate()) { await projects.remove(projectId); return; } // i ta, co se uložila se změnou a pak vrátila
   const id = projectId;
   const data = { state: snapshot(), source: source ? { url: source.url, name: source.name } : null };
   await fresh();
@@ -4515,7 +4521,7 @@ $('#share-png').addEventListener('click', async () => {
 /** Co je rozdělané, ať jde otevření jiného souboru vrátit. */
 function stash() {
   commit();
-  return $('#viewer').hidden ? null : { state: snapshot(), source, projectId };
+  return $('#viewer').hidden ? null : { state: snapshot(), source, projectId, fromTemplate };
 }
 
 function unstash(prev) {
@@ -4531,6 +4537,7 @@ function unstash(prev) {
   syncPanel();
   render();
   resetHistory();
+  fromTemplate = Boolean(prev.fromTemplate);
 }
 
 const undoAction = (prev) => (prev ? { action: { label: 'Vrátit', run: () => unstash(prev) } } : {});
@@ -5112,6 +5119,7 @@ function startTemplate(tpl) {
   syncPanel();
   render();
   resetHistory();
+  fromTemplate = true;
   saveNow();
   if (tpl.draw) {
     // velké body 8 × 8: na jednu mapu 16 × 16 políček a na telefonu se dobře trefují prstem
@@ -5119,7 +5127,7 @@ function startTemplate(tpl) {
     gridSnap = true;
     saveBrush();
     setTool('pencil');
-    toast(`Kresli ${TOUCH ? 'prstem' : 'myší'} po velkých bodech. Barvu vybereš tlačítkem Barva, menší body tlačítkem −, Mřížka je řadí vedle sebe.`, undoAction(prev));
+    toast(`Kresli ${TOUCH ? 'prstem' : 'myší'} po velkých bodech. Barvu vybereš tlačítkem Barva, menší body tlačítkem −. Hotové obrázky (srdce, zvířátka…) dá do mapy nástroj Nálepka.`, undoAction(prev));
     return;
   }
   toast(TOUCH
@@ -5135,6 +5143,7 @@ function startTemplate(tpl) {
 }
 
 $('#new-btn').addEventListener('click', async () => {
+  const kept = !untouchedTemplate();
   const prev = stash();
   await archiveNow();
   clearTimeout(saveTimer);
@@ -5146,7 +5155,7 @@ $('#new-btn').addEventListener('click', async () => {
   store.del('state');
   store.del('source');
   showStart();
-  toast('Začínáš novou mapu. Ta předchozí je v Rozdělaných.', undoAction(prev));
+  toast(kept ? 'Začínáš novou mapu. Ta předchozí je v Rozdělaných.' : 'Začínáš novou mapu.', undoAction(prev));
 });
 
 function showEditor() {
