@@ -4121,6 +4121,27 @@ const TEMPLATES = [
     }),
   },
   {
+    id: 'valentine', name: 'Valentýn',
+    make: () => ({
+      background: C.pink, borderWidth: 3, borderColor: C.red,
+      texts: [T('♥ ♥ ♥', 0.2, 2, C.red), T('Pro tebe', 0.5, 2, C.snow, { effect: 'outline', effectColor: C.red }), T('Jméno', 0.8, 2, C.red)],
+    }),
+  },
+  {
+    id: 'easter', name: 'Velikonoce',
+    make: () => ({
+      background: C.sky, borderWidth: 3, borderColor: C.yellow,
+      texts: [T('🥚 🐰 🥚', 0.18, 2, C.red, { fill: 'rainbow' }), T('Veselé\nVelikonoce', 0.5, 2, C.snow, { effect: 'outline', effectColor: C.blue }), T('Jméno', 0.83, 2, C.blue)],
+    }),
+  },
+  {
+    id: 'mother', name: 'Den matek',
+    make: () => ({
+      background: C.quartz, borderWidth: 3, borderColor: C.purple,
+      texts: [T('✿ ♥ ✿', 0.18, 2, C.pink), T('Pro\nmaminku', 0.5, 2, C.purple, { effect: 'shadow', effectColor: C.pink }), T('Jméno', 0.83, 2, C.black)],
+    }),
+  },
+  {
     id: 'diploma', name: 'Diplom',
     make: () => ({
       background: C.sand, borderWidth: 2, borderColor: C.brown,
@@ -4132,6 +4153,13 @@ const TEMPLATES = [
     make: () => ({
       columns: 2, background: C.blue, borderWidth: 2, borderColor: C.snow,
       texts: [T('Jméno', 0.5, 6, C.snow, { effect: 'outline', effectColor: C.black })],
+    }),
+  },
+  {
+    id: 'base', name: 'Základna',
+    make: () => ({
+      columns: 2, background: C.oak, borderWidth: 3, borderColor: C.brown,
+      texts: [T('⌂ ZÁKLADNA ⌂', 0.26, 1, C.gold, { effect: 'outline', effectColor: C.black }), T('Jméno', 0.62, 4, C.snow, { effect: 'outline', effectColor: C.black })],
     }),
   },
   {
