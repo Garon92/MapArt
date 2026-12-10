@@ -2,6 +2,7 @@
 import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, RGBA32, colorOfByte } from './palette.js';
 import { MAP, DITHERS, quantize, adjust, sharpen, cutBackground, nearestByte, gradientStops, bytesToRgba, paintText, colorCounts, topColorShare, splitTiles } from './convert.js';
 import { FIRST_ID, mapDat, zipStored, giveCommand } from './mapdat.js';
+import { buildPlan, structureNbt, gzip, mapCorner, HELPER, GLASS } from './structure.js';
 import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
 import { pixelTextMask, missingChars, glyph, SYMBOL_GROUPS, LINE, CAP } from './pixelfont.js';
 import { LAYER, encodeLayer, decodeLayer, line, region, ellipse, rectOutline, constrain } from './paint.js';
@@ -4591,6 +4592,115 @@ $('#dat-commands').addEventListener('click', async (e) => {
   }
 });
 $('#dat-dialog [data-close]').addEventListener('click', () => $('#dat-dialog').close());
+
+// ---------- stavba z bloků (soubor .nbt pro Litematicu a /place, viz structure.js) ----------
+const BUILD_KEY = 'mapart-stavba'; // naposledy zadané souřadnice
+let buildNow = null; // plán stavby právě otevřené mapy
+function buildSpot() {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(BUILD_KEY)); } catch { /* soukromé okno */ }
+  const int = (x, d) => (Number.isInteger(x) ? x : d);
+  return { x: int(v?.x, 0), y: int(v?.y, 100), z: int(v?.z, 0) };
+}
+async function openBuild() {
+  if (!result || document.querySelector('dialog[open]')) return;
+  await fresh();
+  const darkest = result.bytes.some((b) => b >= 4 && (b & 3) === 3);
+  $('#build-mode').hidden = !darkest;
+  $('#build-ready').hidden = darkest;
+  buildNow = darkest ? null : buildPlan(result.bytes, result.W, result.H);
+  if (buildNow) fillBuild();
+  $('#build-dialog').showModal();
+  (darkest ? $('#build-mode button') : $('#build-download')).focus();
+}
+
+function fillBuild() {
+  const { size, blocks, counts, notes } = buildNow;
+  $('#build-info').textContent = `Stavba má ${size[0]} × ${size[1]} × ${size[2]} bloků (šířka × výška × délka), celkem ${fmtN(blocks.length)} bloků.`;
+  const lines = [];
+  const props = [counts.sand && 'pískem', counts.glow_lichen && 'lišejníkem'].filter(Boolean);
+  lines.push(`Navíc je v ní ${fmtN(counts[HELPER] ?? 0)}× ${HELPER}: řada nad horním okrajem mapy${props.length ? ` a podpěry pod ${props.join(' a ')}` : ''}. Na mapě nebude vidět.`);
+  if (notes.water) lines.push(`Voda (${fmtN(notes.water)} bodů) dostane hráz z ${fmtN(counts[GLASS] ?? 0)}× ${GLASS}, aby neutekla, a sklo mapa nevidí. Odstín vody dělá hloubka: 1, 5 nebo 10 bloků.`);
+  if (notes.swapped) lines.push(`Vedle vody je místo glow_lichen blok verdant_froglight a místo cobweb blok mushroom_stem (${fmtN(notes.swapped)}×), voda by lišejník a pavučinu spláchla. Barva na mapě je stejná.`);
+  if (notes.transparent) lines.push(`Průhledná místa (${fmtN(notes.transparent)} bodů) zůstanou bez bloků. Na mapě v nich bude vidět, co je pod stavbou, a bod hned pod nimi může mít jiný odstín.`);
+  $('#build-notes').replaceChildren(...lines.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
+  const spot = buildSpot();
+  $('#build-x').value = spot.x; $('#build-y').value = spot.y; $('#build-z').value = spot.z;
+  buildWhere();
+}
+
+const minus = (v) => String(v).replace('-', '−'); // v textu typografické minus, v příkazu zůstává obyčejné
+/** Souřadnice z políček: čtverec mapy, roh stavby a příkaz /place. */
+function buildWhere() {
+  if (!buildNow) return;
+  const read = (id) => { const v = $(id).value.trim().replace(/[−–]/g, '-'); return /^-?\d{1,8}$/.test(v) ? Number(v) : NaN; };
+  const x = read('#build-x'), y = read('#build-y'), z = read('#build-z');
+  const ok = [x, y, z].every(Number.isFinite);
+  const high = buildNow.size[1];
+  const ax = ok ? mapCorner(x) : 0, az = ok ? mapCorner(z) : 0;
+  const corner = `${ax - 1} ${y} ${az - 1}`;
+  let where;
+  if (!ok) where = 'Napiš celá čísla, třeba 120, 64 a −300.';
+  else if (y < -64 || y + high - 1 > 319) where = `Stavba je vysoká ${high} ${plural(high, 'blok', 'bloky', 'bloků')}, svět má místo od výšky −64 do 319. Zadej Y od −64 do ${minus(319 - high + 1)}.`;
+  else {
+    const w = state.columns * MAP, h = state.rows * MAP;
+    const span = `X od ${minus(ax)} do ${minus(ax + w - 1)} a Z od ${minus(az)} do ${minus(az + h - 1)}`;
+    where = (w === MAP && h === MAP ? `Mapa pokryje ${span}.` : `Mapy pokryjí ${span}, zadané místo je v levé horní (severozápadní) mapě.`)
+      + ` Nejvyšší blok bude ve výšce ${minus(y + high - 1)}.`;
+    try { localStorage.setItem(BUILD_KEY, JSON.stringify({ x, y, z })); } catch { /* jen teď */ }
+  }
+  $('#build-where').textContent = where;
+  const good = ok && !(y < -64 || y + high - 1 > 319);
+  $('#build-corner').textContent = good ? corner : '…';
+  $('#build-command').textContent = good ? `/place template mapart:${baseName()} ${corner}` : '…';
+  $('#build-copy').disabled = !good;
+  const n = state.columns * state.rows;
+  $('#build-maps').textContent = n > 1
+    ? `Stavba zabere ${n} ${plural(n, 'čtverec', 'čtverce', 'čtverců')}. V každém se postav doprostřed a použij prázdnou mapu, dostaneš ${n} ${plural(n, 'mapu', 'mapy', 'map')}.`
+    : 'Postav se doprostřed stavby a použij prázdnou mapu.';
+}
+['#build-x', '#build-y', '#build-z'].forEach((id) => $(id).addEventListener('input', buildWhere));
+
+$$('[data-build]').forEach((b) => b.addEventListener('click', openBuild));
+$$('[data-build-mode]').forEach((b) => b.addEventListener('click', async () => {
+  state.mode = b.dataset.buildMode;
+  syncPanel();
+  requestRender();
+  changed();
+  await fresh();
+  buildNow = buildPlan(result.bytes, result.W, result.H);
+  $('#build-mode').hidden = true;
+  $('#build-ready').hidden = false;
+  fillBuild();
+  $('#build-download').focus();
+}));
+$('#build-download').addEventListener('click', async (e) => {
+  if (!buildNow) return;
+  const btn = e.currentTarget;
+  btn.setAttribute('aria-busy', 'true');
+  try {
+    const name = `${baseName()}.nbt`;
+    download(new Blob([await gzip(structureNbt(buildNow))], { type: 'application/octet-stream' }), name);
+    toast(`Staženo: ${name}. Kam ho dát, je popsané v okně Stavba z bloků.`);
+  } finally {
+    btn.removeAttribute('aria-busy');
+  }
+});
+$('#build-copy').addEventListener('click', async (e) => {
+  const b = e.currentTarget, text = $('#build-command').textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    b.textContent = 'Zkopírováno';
+    setTimeout(() => { b.textContent = 'Kopírovat'; }, 1600);
+  } catch {
+    const sel = getSelection(), range = document.createRange();
+    range.selectNodeContents($('#build-command'));
+    sel.removeAllRanges();
+    sel.addRange(range);
+    toast('Do schránky to nešlo, příkaz je označený, zkopíruj ho ručně.');
+  }
+});
+$('#build-dialog [data-close]').addEventListener('click', () => $('#build-dialog').close());
 
 /** Obrázek map zvětšený celými násobky (ostré body) na nejvýš 2048 bodů. */
 async function pngBlob() {

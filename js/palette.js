@@ -13,7 +13,7 @@ export const BASE_COLORS = [
   [7, 'PLANT', 'listí', 'oak_leaves', 0, 124, 0],
   [8, 'SNOW', 'sníh', 'snow_block', 255, 255, 255],
   [9, 'CLAY', 'jíl', 'clay', 164, 168, 184],
-  [10, 'DIRT', 'hlína', 'dirt', 151, 109, 77],
+  [10, 'DIRT', 'hlína', 'coarse_dirt', 151, 109, 77], // hrubá hlína: tráva z vedlejších bloků na ni nepřeroste (na obyčejnou ano)
   [11, 'STONE', 'kámen', 'stone', 112, 112, 112],
   [12, 'WATER', 'voda', 'water', 64, 64, 255],
   [13, 'WOOD', 'dub', 'oak_planks', 143, 119, 72],

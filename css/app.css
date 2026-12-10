@@ -143,6 +143,21 @@ html { scroll-padding-top: calc(var(--header) + 8px); } /* prvek, na který se s
 .dat-commands strong { color: var(--ink); font-size: 13px; font-weight: 650; }
 .dat-commands code { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
 .dat-commands button { grid-column: 2; grid-row: 1 / span 2; }
+.dialog.build { width: min(520px, calc(100vw - 24px)); }
+.dialog.build .dialog-body { max-height: min(76vh, 720px); overflow: auto; padding-bottom: 14px; }
+.build-h { margin: 18px 0 4px; font-size: 14px; }
+.build-info { margin: 10px 0 4px; font-weight: 600; }
+.build-notes { margin: 4px 0 12px; padding-left: 18px; color: var(--muted); font-size: 14px; }
+.build-notes li { margin: 4px 0; }
+.build-mode { margin: 12px 0 8px; }
+.build-mode-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.build-coords { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; max-width: 400px; margin: 8px 0 4px; }
+.build-coords label { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 650; }
+.dialog-body .build-coords input[type='text'] { width: 100%; min-width: 0; margin: 0; font-variant-numeric: tabular-nums; }
+.build-cmd { display: flex; align-items: center; gap: 8px; margin: 6px 0 2px; padding: 6px 6px 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.build-cmd code { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink); font-size: 12.5px; }
+#build-corner { white-space: nowrap; }
+.blocks-tools [data-build] { margin-left: 4px; }
 .copy-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 24px 0 6px; padding: 0; list-style: none; counter-reset: step; text-align: left; }
 .steps li { position: relative; padding: 10px 12px 10px 40px; border-radius: 12px; background: var(--paper); font-size: 13px; color: var(--muted); counter-increment: step; }
