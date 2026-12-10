@@ -277,10 +277,9 @@ input[type='range'] { display: block; width: 100%; margin: 6px 0 0; accent-color
 .picker-grid .none:hover, .picker-grid .none:focus-visible { transform: none; border-color: var(--accent-text); }
 .rainbow-strip { width: 42px; height: 12px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .2); flex: none; }
 /* hotové přechody: dvě políčka široké, pruhy přechodu a pod nimi název */
-.picker-grid .grad { grid-column: span 2; aspect-ratio: auto; display: grid; gap: 3px; padding: 4px 4px 3px; font-size: 12px; font-weight: 600; line-height: 1.1; color: var(--ink); background: var(--surface); }
+.picker-grid .grad { grid-column: span 3; aspect-ratio: auto; display: grid; gap: 3px; padding: 4px 4px 3px; font-size: 12px; font-weight: 600; line-height: 1.1; color: var(--ink); background: var(--surface); }
 .picker-grid .grad:hover, .picker-grid .grad:focus-visible { transform: none; border-color: var(--accent-text); }
 .grad-strip { height: 21px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .2); }
-@media (max-width: 359px) { .picker-grid .grad { grid-column: span 4; } } /* na nejužším telefonu po třech, ať se vejdou názvy */
 .picker-hover { margin: 0; padding: 6px 16px 12px; font-size: 13px; color: var(--muted); min-height: 1.5em; }
 .dialog { border: 1px solid var(--line); border-radius: 16px; padding: 0; background: var(--card); color: var(--ink); box-shadow: var(--shadow); width: min(460px, calc(100vw - 24px)); }
 .dialog::backdrop { background: rgb(0 0 0 / .35); }

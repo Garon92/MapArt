@@ -28,14 +28,21 @@ const rainbowBytes = (mode) => {
 // Přechod v písmenech: shora jedna barva, dolů druhá, mezi nimi nejbližší barvy palety. Každý řádek nápisu
 // má přechod zvlášť přes výšku verzálek, čárky nad písmeny mají horní barvu a ocásky (j, y) dolní.
 const GRADIENT = 'gradient';
-const GRADIENTS = [ // název, nahoře, dole (bajty mapy, id × 4 + odstín)
-  ['Oheň', 18 * 4 + 2, 4 * 4 + 2],     // žlutá → oheň
-  ['Zlato', 30 * 4 + 2, 37 * 4 + 2],   // zlato → oranžová terakota
-  ['Led', 8 * 4 + 2, 32 * 4 + 2],      // sníh → lapis
-  ['Moře', 31 * 4 + 2, 25 * 4 + 2],    // diamant → modrá
-  ['Tráva', 19 * 4 + 2, 7 * 4 + 1],    // limetková → listí
-  ['Bonbon', 20 * 4 + 2, 16 * 4 + 1],  // růžová → purpurová
-];
+// Stupně jsou vybrané ručně z palety (bajty mapy, id × 4 + odstín), shora dolů. Dopočítané mezibarvy
+// by u některých dvojic vedly přes šedou (bílá → modrá), ručně to jsou pěkné pásy jako v pixel artu.
+const GRADIENTS = [
+  ['Oheň', [18 * 4 + 2, 30 * 4 + 1, 15 * 4 + 2, 4 * 4 + 2]],                // žlutá, zlato, oranžová, oheň
+  ['Zlato', [30 * 4 + 2, 30 * 4 + 1, 40 * 4 + 2, 37 * 4 + 2]],              // zlato, žlutá a oranžová terakota
+  ['Led', [8 * 4 + 2, 5 * 4 + 2, 17 * 4 + 2, 32 * 4 + 2]],                  // sníh, led, světle modrá, lapis
+  ['Moře', [31 * 4 + 2, 17 * 4 + 2, 32 * 4 + 2, 25 * 4 + 2]],               // diamant, světle modrá, lapis, modrá
+  ['Tráva', [19 * 4 + 2, 1 * 4 + 2, 7 * 4 + 2, 7 * 4 + 1]],                 // limetková, tráva, listí
+  ['Bonbon', [20 * 4 + 2, 20 * 4 + 1, 16 * 4 + 2, 16 * 4 + 1]],             // růžová, purpurová
+  ['Nebe', [25 * 4 + 2, 32 * 4 + 2, 17 * 4 + 2, 5 * 4 + 2]],                // modrá, lapis, světle modrá, led
+  ['Západ', [24 * 4 + 1, 16 * 4 + 2, 20 * 4 + 2, 15 * 4 + 2, 18 * 4 + 2]],  // fialová, purpurová, růžová, oranžová, žlutá
+]
+/** Hotový přechod podle krajních barev (uložené nápisy a pozadí mají jen ty), jinak undefined. */
+const gradientPreset = (top, bottom) => GRADIENTS.find(([, s]) => s[0] === top && s.at(-1) === bottom);
+const gradCache = new Map(); // barvy přechodů podle palety a krajních barev
 /** Hodnota bodu v masce přechodu: 1 nahoře až 255 dole (f je poloha 0–1, mimo se ořízne). */
 const gradLevel = (f) => 1 + Math.round(Math.min(1, Math.max(0, f)) * 254);
 const ZOOM_STEPS = [0.125, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32];
@@ -50,7 +57,7 @@ const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? '
 
 function defaults() {
   return {
-    columns: 1, rows: 1, background: -1, borderWidth: 0, borderColor: BLACK,
+    columns: 1, rows: 1, background: -1, background2: -1, borderWidth: 0, borderColor: BLACK,
     fit: 'cover', zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, pixelArt: false,
     cutout: false, cutoutTol: 30,
     brightness: 0, contrast: 0, saturation: 0, sharpen: 0,
@@ -142,6 +149,7 @@ function sanitize(raw) {
     columns: int(raw.columns, 1, MAX_SIDE, 1),
     rows: int(raw.rows, 1, MAX_SIDE, 1),
     background: raw.background === -1 ? -1 : paletteByte(raw.background, -1),
+    background2: paletteByte(raw.background2, -1), // dolní barva přechodu pozadí, -1 = jedna barva
     borderWidth: int(raw.borderWidth, 0, 32, 0),
     borderColor: paletteByte(raw.borderColor, BLACK),
     fit: oneOf(raw.fit, ['cover', 'contain', 'stretch'], 'cover'),
@@ -704,6 +712,16 @@ const quantizeOpts = (st) => ({ mode: st.mode, dither: st.dither, strength: st.s
  * Obrázek do pracovního plátna, smíchání s pozadím a úpravy barev (potřebuje plátno).
  * Bez filtrů jen nakreslí: doostření a úpravy barev pak udělá vlákno.
  */
+/** Pozadí po řádcích: null = průhledné, jinak funkce řádek → bajt (přechod jde shora dolů přes celý obrázek). */
+function backgroundRows(st) {
+  if (st.background < 0) return null;
+  const top = inModeOf(st.mode, st.background);
+  if (st.background2 < 0) return () => top;
+  const lut = gradientBytes(st.mode, st.background, st.background2);
+  const H = st.rows * MAP;
+  return (y) => lut[gradLevel(y / Math.max(1, H - 1)) - 1];
+}
+
 /** Obrázek na mapách před převodem barev. rect = jen výřez { x, y, w, h } (porovnání rozptylu). */
 function prepareBase(st, src, filters = true, rect = null) {
   const W = st.columns * MAP, H = st.rows * MAP;
@@ -713,13 +731,15 @@ function prepareBase(st, src, filters = true, rect = null) {
   if (src) drawSource(W, H, st, src);
   const { x = 0, y = 0, w = W, h = H } = rect ?? {};
   const rgba = wctx.getImageData(x, y, w, h).data;
-  const bg = st.background >= 0 ? inModeOf(st.mode, st.background) : -1;
-  const bgRgb = bg >= 0 ? colorOfByte(bg).rgb : null;
-  if (bgRgb) {
-    // poloprůhledné okraje obrázku smíchat s pozadím, ať kolem nich není lem
+  const bgOf = backgroundRows(st);
+  if (bgOf) {
+    // poloprůhledné okraje obrázku smíchat s pozadím (u přechodu s barvou jejich řádku), ať kolem nich není lem
+    let row = -1, bgRgb = null;
     for (let i = 0; i < rgba.length; i += 4) {
       const a = rgba[i + 3];
       if (a === 0 || a === 255) continue;
+      const yy = y + Math.floor(i / 4 / w);
+      if (yy !== row) { row = yy; bgRgb = colorOfByte(bgOf(yy)).rgb; }
       const k = a / 255;
       rgba[i] = rgba[i] * k + bgRgb[0] * (1 - k);
       rgba[i + 1] = rgba[i + 1] * k + bgRgb[1] * (1 - k);
@@ -727,11 +747,12 @@ function prepareBase(st, src, filters = true, rect = null) {
       rgba[i + 3] = 255;
     }
   }
+  const bg = bgOf ? bgOf(y + (h >> 1)) : -1; // výřez porovnání rozptylu: barva z jeho prostředka
   if (filters) {
     sharpen(rgba, w, h, st.sharpen);
     adjust(rgba, st);
   }
-  return { W: w, H: h, rgba, bg, bgRgb };
+  return { W: w, H: h, rgba, bg };
 }
 
 // Nakreslený obrázek před převodem barev (pro vlákno) se pamatuje: při ladění jasu, kontrastu,
@@ -739,7 +760,7 @@ function prepareBase(st, src, filters = true, rect = null) {
 // (u 8 × 8 map) je zbytečně drahé. Kopie je mnohem levnější.
 let prepCache = null;
 function preparedFor(st, src) {
-  const key = JSON.stringify([st.columns, st.rows, st.fit, st.zoom, st.offsetX, st.offsetY, st.rotate, st.flip, st.pixelArt, st.cutout, st.cutoutTol, st.background, st.mode]);
+  const key = JSON.stringify([st.columns, st.rows, st.fit, st.zoom, st.offsetX, st.offsetY, st.rotate, st.flip, st.pixelArt, st.cutout, st.cutoutTol, st.background, st.background2, st.mode]);
   if (prepCache?.src === src && prepCache.key === key) return { ...prepCache.prep, rgba: prepCache.prep.rgba.slice() };
   const prep = prepareBase(st, src, false);
   prepCache = { src, key, prep: { ...prep, rgba: prep.rgba.slice() } }; // originál odejde do vlákna
@@ -747,18 +768,23 @@ function preparedFor(st, src) {
 }
 
 /** Po převodu barev: pozadí a ohraničení. Nápisy kreslí withTexts. */
-function finishImage(st, { W, H, rgba, bg, bgRgb }, bytes) {
+function finishImage(st, { W, H, rgba }, bytes) {
   const orig = rgba;
+  const bgOf = backgroundRows(st);
   // body pozadí a ohraničení: nahrazení barev se jich netýká (mají vlastní nastavení)
-  const fixed = bgRgb || st.borderWidth > 0 ? new Uint8Array(W * H) : null;
-  for (let i = 0; i < bytes.length; i++) {
-    if (orig[i * 4 + 3] >= 128) { orig[i * 4 + 3] = 255; continue; }
-    if (bgRgb) {
-      bytes[i] = bg;
-      fixed[i] = 1;
-      orig[i * 4] = bgRgb[0]; orig[i * 4 + 1] = bgRgb[1]; orig[i * 4 + 2] = bgRgb[2]; orig[i * 4 + 3] = 255;
-    } else {
-      orig[i * 4 + 3] = 0;
+  const fixed = bgOf || st.borderWidth > 0 ? new Uint8Array(W * H) : null;
+  for (let y = 0; y < H; y++) {
+    const bg = bgOf ? bgOf(y) : -1;
+    const bgRgb = bg >= 0 ? colorOfByte(bg).rgb : null;
+    for (let i = y * W; i < (y + 1) * W; i++) {
+      if (orig[i * 4 + 3] >= 128) { orig[i * 4 + 3] = 255; continue; }
+      if (bgRgb) {
+        bytes[i] = bg;
+        fixed[i] = 1;
+        orig[i * 4] = bgRgb[0]; orig[i * 4 + 1] = bgRgb[1]; orig[i * 4 + 2] = bgRgb[2]; orig[i * 4 + 3] = 255;
+      } else {
+        orig[i * 4 + 3] = 0;
+      }
     }
   }
   if (st.borderWidth > 0) {
@@ -2626,7 +2652,9 @@ function syncPanel() {
   $('#strength-field').hidden = state.dither === 'none';
   $('#bg-none').setAttribute('aria-pressed', String(state.background < 0));
   $('#bg-color').setAttribute('aria-pressed', String(state.background >= 0));
-  $('#bg-swatch').style.background = state.background >= 0 ? rgbCss(inMode(state.background)) : '';
+  const bgGrad = state.background >= 0 && state.background2 >= 0;
+  $('#bg-swatch').style.background = state.background < 0 ? '' : bgGrad ? gradientCss(state.background, state.background2) : rgbCss(inMode(state.background));
+  $('#bg-color').title = bgGrad ? `Pozadí: přechod ${gradientName(state.background, state.background2) ?? ''}`.trim() : '';
   $('#bg-swatch').classList.toggle('none', state.background < 0);
   $('#border-out').textContent = state.borderWidth ? String(state.borderWidth) : 'bez';
   $('#border-swatch').style.background = rgbCss(inMode(state.borderColor));
@@ -2812,15 +2840,21 @@ $('#dither').addEventListener('change', (e) => {
   changed();
 });
 
-$('#bg-none').addEventListener('click', () => { state.background = -1; syncPanel(); requestRender(); changed(); });
+$('#bg-none').addEventListener('click', () => { state.background = -1; state.background2 = -1; syncPanel(); requestRender(); changed(); });
 $('#bg-color').addEventListener('click', () => {
-  const was = state.background;
-  pickColor('Barva pozadí', was >= 0 ? was : PAPER, (b) => {
-    state.background = b;
+  const was = state.background, was2 = state.background2;
+  // pozadí jde i v přechodu shora dolů (stejné hotové přechody jako u písmen)
+  const set = (b) => {
+    if (b?.grad) [state.background, state.background2] = b.grad;
+    else { state.background = b; state.background2 = -1; }
+  };
+  const now = was < 0 ? PAPER : was2 >= 0 ? { grad: [was, was2] } : was;
+  pickColor('Barva pozadí', now, (b) => {
+    set(b);
     syncPanel();
     requestRender();
     changed();
-  }, { preview: (b) => { state.background = b ?? was; requestRender(); } });
+  }, { gradients: true, preview: (b) => { if (b === null) { state.background = was; state.background2 = was2; } else set(b); requestRender(); } });
 });
 
 // ---------- porovnání rozptylu ----------
@@ -2960,32 +2994,41 @@ function newText() {
   };
 }
 
-const gradCache = new Map();
 /** 255 barev přechodu pro masku nápisu (index = hodnota bodu − 1), vždy jen z povolených odstínů palety. */
 function gradientBytes(mode, top, bottom) {
   const key = `${mode} ${top} ${bottom}`;
   let lut = gradCache.get(key);
   if (lut) return lut;
+  const stops = gradientPreset(top, bottom)?.[1];
   const a = colorOfByte(inModeOf(mode, top)).rgb, b = colorOfByte(inModeOf(mode, bottom)).rgb;
   lut = Array.from({ length: 255 }, (_, k) => {
     const f = k / 254;
+    // hotový přechod: stejně vysoké pásy jeho stupňů; jiné dvojice barev: nejbližší barvy mezi krajními
+    if (stops) return inModeOf(mode, stops[Math.min(stops.length - 1, Math.floor(f * stops.length))]);
     return nearestByte(mode, ...a.map((v, j) => Math.round(v + (b[j] - v) * f)));
   });
   gradCache.set(key, lut);
   return lut;
 }
 
-/** Přechod jako vodorovné pruhy, jak vyjde na písmenu vysokém 7 bodů. */
-function gradientCss(top, bottom) {
+/** Barvy pásů přechodu shora dolů v současné paletě (stejné sousední sloučené). */
+function gradientBands(top, bottom) {
   const lut = gradientBytes(state.mode, top, bottom);
-  const n = 7;
-  const stops = Array.from({ length: n }, (_, r) => `${rgbCss(lut[gradLevel(r / (n - 1)) - 1])} ${((r * 100) / n).toFixed(1)}% ${(((r + 1) * 100) / n).toFixed(1)}%`);
+  const n = gradientPreset(top, bottom)?.[1].length ?? 7;
+  const all = Array.from({ length: n }, (_, r) => lut[gradLevel((r + 0.5) / n) - 1]);
+  return all.filter((b, i) => b !== all[i - 1]);
+}
+
+/** Přechod jako vodorovné pruhy (políčko s barvou, volba v nabídce barev). */
+function gradientCss(top, bottom) {
+  const bands = gradientBands(top, bottom), n = bands.length;
+  const stops = bands.map((b, r) => `${rgbCss(b)} ${((r * 100) / n).toFixed(1)}% ${(((r + 1) * 100) / n).toFixed(1)}%`);
   return `linear-gradient(to bottom, ${stops.join(', ')})`;
 }
 
-/** Název hotového přechodu, který odpovídá barvám (v dané paletě), jinak null. */
+/** Název hotového přechodu s těmito krajními barvami, jinak null. */
 function gradientName(top, bottom) {
-  return GRADIENTS.find(([, a, b]) => inMode(a) === inMode(top) && inMode(b) === inMode(bottom))?.[0] ?? null;
+  return gradientPreset(top, bottom)?.[0] ?? null;
 }
 
 /** Duha jako pruhy (pro políčko s barvou písmen a volbu v nabídce barev). */
@@ -3369,7 +3412,7 @@ $('#texts').addEventListener('click', (e) => {
       renderTextCards();
       requestRender();
       changed();
-    }, { rainbow: letters, preview: (b) => { if (b === null) { t[pick] = was; t.fill = wasFill; t.color2 = wasColor2; } else set(b); requestRender(); } });
+    }, { rainbow: letters, gradients: letters, preview: (b) => { if (b === null) { t[pick] = was; t.fill = wasFill; t.color2 = wasColor2; } else set(b); requestRender(); } });
   } else if (es) {
     t.effectSize = Math.min(6, Math.max(1, t.effectSize + Number(es)));
     e.target.closest('.stepper').querySelector('output').textContent = String(t.effectSize);
@@ -3439,7 +3482,7 @@ $('#add-text').addEventListener('click', () => {
  * Výběr barvy z mřížky. preview(byte) = barva jen na zkoušku (najetí myší, šipky), preview(null) = zpátky
  * na původní; v náhledu je tak hned vidět, jak barva vyjde, a bez kliknutí se nic nezmění.
  */
-function pickColor(title, current, onPick, { transparent = false, rainbow = false, preview = null } = {}) {
+function pickColor(title, current, onPick, { transparent = false, rainbow = false, gradients = false, preview = null } = {}) {
   const dlg = $('#picker');
   const grid = $('#picker-grid');
   const hover = $('#picker-hover');
@@ -3493,7 +3536,10 @@ function pickColor(title, current, onPick, { transparent = false, rainbow = fals
     b.addEventListener('focus', () => show(true));
     b.addEventListener('click', () => choose(RAINBOW));
     grid.append(b);
-    for (const [name, top, bottom] of GRADIENTS) {
+  }
+  if (gradients) {
+    for (const [name, stops] of GRADIENTS) {
+      const top = stops[0], bottom = stops.at(-1);
       const g = document.createElement('button');
       g.type = 'button';
       g.className = 'grad';
@@ -3506,7 +3552,8 @@ function pickColor(title, current, onPick, { transparent = false, rainbow = fals
       if (cur?.grad && gradientName(...cur.grad) === name) g.classList.add('on');
       const value = { grad: [top, bottom] };
       const show = (test) => {
-        hover.textContent = `Přechod ${name}: písmena nahoře ${colorOfByte(inMode(top)).name}, dole ${colorOfByte(inMode(bottom)).name}, mezi nimi barvy palety.`;
+        const names = gradientBands(top, bottom).map((b) => colorOfByte(b).name);
+        hover.textContent = `Přechod ${name} shora dolů: ${names.filter((n, i) => n !== names[i - 1]).join(' → ')}`;
         if (test) tryOn(value);
       };
       g.addEventListener('pointerenter', (e) => show(e.pointerType === 'mouse'));
