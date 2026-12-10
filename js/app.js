@@ -4740,7 +4740,7 @@ async function openBuild() {
   buildNow = darkest ? null : buildPlan(result.bytes, result.W, result.H, blockOf);
   if (buildNow) fillBuild();
   $('#build-dialog').showModal();
-  (darkest ? $('#build-mode button') : $('#build-download')).focus();
+  (darkest ? $('#build-mode button') : $('#guide-open')).focus({ preventScroll: true });
 }
 
 function fillBuild() {
@@ -4801,7 +4801,7 @@ $$('[data-build-mode]').forEach((b) => b.addEventListener('click', async () => {
   $('#build-mode').hidden = true;
   $('#build-ready').hidden = false;
   fillBuild();
-  $('#build-download').focus();
+  $('#guide-open').focus({ preventScroll: true });
 }));
 $('#build-download').addEventListener('click', async (e) => {
   if (!buildNow) return;
@@ -4883,6 +4883,7 @@ function openGuide() {
     bytes: result.bytes.slice(), base: buildSpot(), corner: null,
     cur: Number.isInteger(saved?.cur) ? clampT(saved.cur, n) : 0, mark: null, sel: null,
   };
+  if (!Number.isInteger(saved?.cur)) guide.cur = Math.max(0, [...count].findIndex((k) => k > 0)); // poprvé od prvního dílku, kde něco je
   guide.corner = { x: mapCorner(guide.base.x), z: mapCorner(guide.base.z) };
   $('#guide-dialog').showModal();
   guideShow();
@@ -4940,11 +4941,16 @@ function guideShow() {
   $('#guide-prev').disabled = t === 0;
   $('#guide-next').disabled = t === g.n - 1;
   // postup celé stavby
-  let built = 0, left = 0;
-  for (let i = 0; i < g.n; i++) if (guideStatus(i) === 'done') built++; else left += g.count[i];
+  // celé průhledné dílky se nestaví, do postupu se nepočítají
+  let built = 0, left = 0, all = 0;
+  for (let i = 0; i < g.n; i++) {
+    if (!g.count[i]) continue;
+    all++;
+    if (guideStatus(i) === 'done') built++; else left += g.count[i];
+  }
   $('#guide-progress').textContent = built
-    ? `Postaveno ${built} z ${g.n} ${plural(g.n, 'dílku', 'dílků', 'dílků')}${left ? `, zbývá ${fmtN(left)} ${plural(left, 'blok', 'bloky', 'bloků')}.` : '. Celá stavba je hotová!'}`
-    : `Celkem ${fmtN(left)} ${plural(left, 'blok', 'bloky', 'bloků')} v ${g.n} ${plural(g.n, 'dílku', 'dílcích', 'dílcích')}.`;
+    ? `Postaveno ${built} z ${all} ${plural(all, 'dílku', 'dílků', 'dílků')}${left ? `, zbývá ${fmtN(left)} ${plural(left, 'blok', 'bloky', 'bloků')}.` : '. Celá stavba je hotová!'}`
+    : `Celkem ${fmtN(left)} ${plural(left, 'blok', 'bloky', 'bloků')} v ${all} ${plural(all, 'dílku', 'dílcích', 'dílcích')}.`;
   // seznam bloků dílku
   if (g.mark && !counts.has(g.mark)) g.mark = null;
   const role = { [GLASS]: 'hráz a dno vody, mapa sklo nevidí', water: 'hloubka 1, 5 nebo 10 bloků dává odstín' };
@@ -4974,6 +4980,7 @@ function guideShow() {
   }));
   $('#guide-help').textContent = 'Sever je nahoře, stejně jako na mapě. Číslo v políčku je výška (Y), ve které má blok ležet. '
     + 'Kliknutím na políčko ukážeš celý sloupec i s tím, co patří pod blok, kliknutím na blok v seznamu zvýrazníš, kam ho položit. '
+    + 'V přehledu jsou postavené dílky zelené, oranžové se od označení změnily. '
     + `Souřadnice ve hře ukáže F3 (na Bedrocku Zobrazit souřadnice), hranice chunků F3 + G. Platí pro místo zadané v okně Jak postavit (X ${minus(g.base.x)}, Y ${minus(g.base.y)}, Z ${minus(g.base.z)}).`;
   guideCell();
   guideDraw();
@@ -5006,15 +5013,20 @@ function guideCell() {
   out.textContent = `${at}${list}.${glass}`;
 }
 
+/** Velikost políčka: na širokém displeji podle výšky okna (dílek je vedle seznamu), na úzkém podle šířky okna. */
+function guideCellSize() {
+  const fit = matchMedia('(min-width: 860px)').matches
+    ? (Math.min(innerHeight * 0.84, 820) - 120) / (TILE + 1)
+    : ($('#guide-dialog').clientWidth - 64) / TILE; // šířka okna bez okrajů a místa pro posuvník, ať se nerozkmitá
+  return Math.max(16, Math.min(30, Math.floor(fit)));
+}
+
 function guideDraw() {
   const g = guide, cv = $('#guide-grid');
   const tx = g.cur % g.TX, tz = Math.floor(g.cur / g.TX);
   const top = tz === 0 ? 1 : 0; // horní dílky mají navíc pomocnou řadu
   const cw = Math.min(TILE, g.W - tx * TILE), rows = Math.min(TILE, g.H - tz * TILE) + top;
-  // široký displej: dílek vedle seznamu, velikost políček podle výšky okna; úzký: podle šířky
-  const wide = matchMedia('(min-width: 860px)').matches;
-  const fit = wide ? (Math.min(innerHeight * 0.84, 820) - 120) / (TILE + 1) : ($('#guide-dialog .dialog-body').clientWidth - 36) / TILE;
-  const cell = Math.max(16, Math.min(30, Math.floor(fit)));
+  const cell = guideCellSize();
   const dpr = window.devicePixelRatio || 1;
   cv.style.width = `${cell * cw}px`;
   cv.style.height = `${cell * rows}px`;
@@ -5173,7 +5185,9 @@ $('#guide-legend').addEventListener('click', (e) => {
 });
 $('#guide-dialog [data-close]').addEventListener('click', () => $('#guide-dialog').close());
 $('#guide-dialog').addEventListener('close', () => { if ($('#build-dialog').open) $('#guide-open').focus(); });
-new ResizeObserver(() => { if ($('#guide-dialog').open && guide) guideDraw(); }).observe($('#guide-dialog'));
+new ResizeObserver(() => {
+  if ($('#guide-dialog').open && guide && guideCellSize() !== Number($('#guide-grid').dataset.cell)) guideDraw();
+}).observe($('#guide-dialog'));
 
 /** Obrázek map zvětšený celými násobky (ostré body) na nejvýš 2048 bodů. */
 async function pngBlob() {
