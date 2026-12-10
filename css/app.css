@@ -360,9 +360,9 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 #exclude-reset { margin-top: 10px; }
 
 /* Náhled v rohu: na mobilu, když velký náhled odjede nahoru při ladění dole v panelu */
-.peek { position: fixed; top: calc(var(--header) + 10px); right: max(10px, env(safe-area-inset-right)); z-index: 25; padding: 0; border: 2px solid var(--surface); border-radius: 10px; overflow: hidden; line-height: 0; box-shadow: var(--shadow); background-color: var(--check-b); background-image: linear-gradient(45deg, var(--check-a) 25%, transparent 25%, transparent 75%, var(--check-a) 75%), linear-gradient(45deg, var(--check-a) 25%, transparent 25%, transparent 75%, var(--check-a) 75%); background-size: 8px 8px; background-position: 0 0, 4px 4px; animation: peek-in .18s ease-out; }
+.peek { position: fixed; top: calc(var(--header) + 10px + var(--peek-dy, 0px)); right: max(10px, env(safe-area-inset-right)); z-index: 25; padding: 0; border: 2px solid var(--surface); border-radius: 10px; overflow: hidden; line-height: 0; box-shadow: var(--shadow); background-color: var(--check-b); background-image: linear-gradient(45deg, var(--check-a) 25%, transparent 25%, transparent 75%, var(--check-a) 75%), linear-gradient(45deg, var(--check-a) 25%, transparent 25%, transparent 75%, var(--check-a) 75%); background-size: 8px 8px; background-position: 0 0, 4px 4px; animation: peek-in .18s ease-out; }
 .peek { touch-action: none; }
-.peek[data-corner^="b"] { top: auto; bottom: max(16px, env(safe-area-inset-bottom)); }
+.peek[data-corner^="b"] { top: auto; bottom: calc(max(16px, env(safe-area-inset-bottom)) - var(--peek-dy, 0px)); } /* --peek-dy: posun nad klávesnici, viz fitPeek */
 .peek[data-corner$="l"] { right: auto; left: max(10px, env(safe-area-inset-left)); }
 .peek.dragging { cursor: grabbing; box-shadow: 0 10px 28px rgb(0 0 0 / .35); }
 .peek canvas { display: block; image-rendering: pixelated; }

@@ -1058,9 +1058,11 @@ const dropPeek = (e) => {
   if (!moved) return;
   const r = peek.getBoundingClientRect();
   peek.classList.remove('dragging');
-  const corner = (r.top + r.height / 2 < innerHeight / 2 ? 't' : 'b') + (r.left + r.width / 2 < innerWidth / 2 ? 'l' : 'r');
+  const vis = visibleBox();
+  const corner = (r.top + r.height / 2 < (vis.top + vis.bottom) / 2 ? 't' : 'b') + (r.left + r.width / 2 < innerWidth / 2 ? 'l' : 'r');
   peek.style.transform = '';
   peek.dataset.corner = corner;
+  fitPeek();
   peekHome = corner;
   peekDropped = performance.now(); // klepnutí, které po tažení případně přijde, nic nedělá
   try { localStorage.setItem('mapart:peek', corner); } catch { /* jen se nezapamatuje */ }
@@ -1078,24 +1080,60 @@ peek.addEventListener('click', () => {
 const PEEK_AVOID = 'button, a[href], input, select, textarea, summary, [role="button"]';
 const sideOf = (c) => c[0] + (c[1] === 'l' ? 'r' : 'l');
 const flipOf = (c) => (c[0] === 't' ? 'b' : 't') + c[1];
+
+// Klávesnice na telefonu zakryje spodek obrazovky: prohlížeč zmenší jen viditelnou část, takže
+// náhled v dolním rohu by zůstal schovaný pod klávesnicí, právě když se píše nápis. Náhled se proto
+// drží ve viditelné části (v dolním rohu nad klávesnicí). Při přiblížení prsty zůstává, jak je.
+const vv = window.visualViewport;
+function visibleBox() {
+  if (!vv || Math.abs(vv.scale - 1) > 0.02) return { top: 0, bottom: innerHeight };
+  return { top: vv.offsetTop, bottom: vv.offsetTop + vv.height };
+}
+function fitPeek() {
+  peek.style.removeProperty('--peek-dy');
+  if (!peekOn || peekDrag) return;
+  const r = peek.getBoundingClientRect();
+  const { top, bottom } = visibleBox();
+  let dy = 0;
+  if (r.bottom > bottom - 8) dy = bottom - 8 - r.bottom;
+  if (r.top + dy < top + 8) dy = top + 8 - r.top;
+  if (dy) peek.style.setProperty('--peek-dy', `${Math.round(dy)}px`);
+}
+
+// U posuvníku jde o jezdec: dráhu náhled zakrýt smí, jezdec ne.
+function avoidRect(el) {
+  const r = el.getBoundingClientRect();
+  if (el.type !== 'range' || r.width < 60) return r;
+  const min = el.min === '' ? 0 : +el.min, max = el.max === '' ? 100 : +el.max;
+  const k = max > min ? (+el.value - min) / (max - min) : 0.5;
+  const x = r.left + 10 + k * (r.width - 20), y = r.top + r.height / 2;
+  return { left: x - 12, right: x + 12, top: y - 12, bottom: y + 12, width: 24, height: 24 };
+}
+
 function dodgePeek() {
   if (!peekOn || peekDrag || peek.matches(':focus-visible')) return;
   const was = peek.dataset.corner;
+  const { top, bottom } = visibleBox();
+  // pole, do kterého se zrovna píše (nebo jezdec, kterým se táhne), nesmí zakrýt ani kouskem
+  const active = document.activeElement;
+  const focused = active?.matches?.(PEEK_AVOID) && !active.closest('#peek, .top, dialog') ? avoidRect(active) : null;
   const targets = [];
   for (const el of document.querySelectorAll(PEEK_AVOID)) {
     if (el.closest('#peek, .top, dialog')) continue;
-    const r = el.getBoundingClientRect();
-    if (r.width && r.height && r.bottom > 0 && r.top < innerHeight) targets.push(r);
+    const r = avoidRect(el);
+    if (r.width && r.height && r.bottom > top && r.top < bottom) targets.push(r);
   }
+  const overlap = (a, b) => {
+    const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    return w > 2 && h > 2 ? w * h : 0;
+  };
   const blocked = (corner) => {
     peek.dataset.corner = corner;
+    fitPeek();
     const r = peek.getBoundingClientRect();
-    let n = 0;
-    for (const t of targets) {
-      const w = Math.min(r.right, t.right) - Math.max(r.left, t.left);
-      const h = Math.min(r.bottom, t.bottom) - Math.max(r.top, t.top);
-      if (w > 2 && h > 2 && w * h >= 0.4 * t.width * t.height) n++;
-    }
+    let n = focused && overlap(r, focused) ? 100 : 0;
+    for (const t of targets) if (overlap(r, t) >= 0.4 * t.width * t.height) n++;
     return n;
   };
   let pick = peekHome, best = Infinity;
@@ -1105,6 +1143,7 @@ function dodgePeek() {
     if (!n) break;
   }
   peek.dataset.corner = pick;
+  fitPeek();
   if (pick !== was) {
     peek.style.animation = 'none'; // přeskočení do jiného rohu: znovu krátké objevení
     void peek.offsetWidth;
@@ -1122,6 +1161,15 @@ addEventListener('resize', queueDodge);
 // rozbalení části panelu nebo klepnutí můžou pod náhled posunout tlačítko i bez posunutí stránky
 document.addEventListener('toggle', queueDodge, true);
 document.addEventListener('click', queueDodge, true);
+// klepnutí do pole otevře klávesnici: viditelná část se zmenší (a na iPhonu i posune)
+document.addEventListener('focusin', queueDodge, true);
+document.addEventListener('focusout', queueDodge, true);
+document.addEventListener('change', queueDodge, true); // jezdec po tažení může skončit pod náhledem
+if (vv) {
+  const follow = () => { if (peekOn) { fitPeek(); queueDodge(); } };
+  vv.addEventListener('resize', follow);
+  vv.addEventListener('scroll', follow);
+}
 
 function queuePeek() {
   if (!peekOn || peekQueued) return;
