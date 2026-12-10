@@ -66,6 +66,9 @@ let paintCount = 0;
 let tool = 'move';
 let brush = 1;
 let gridSnap = false; // štětec kreslí do mřížky po svých velikostech (velké body jako pixel art)
+let mirror = 0; // zrcadlo při kreslení: 0 vypnuté, 1 zleva doprava, 2 shora dolů, 3 do čtyř (osa uprostřed obrázku)
+const MIRROR_NAMES = ['vypnuté', 'zleva doprava', 'shora dolů', 'do čtyř'];
+const MIRROR_TOOLS = ['pencil', 'eraser', 'fill'];
 const BRUSH_KEY = 'mapart-brush';
 try { const b = JSON.parse(localStorage.getItem(BRUSH_KEY) || 'null'); if (b) { brush = Math.min(16, Math.max(1, b.size | 0)); gridSnap = Boolean(b.grid); } } catch { /* soukromé okno */ }
 const saveBrush = () => { try { localStorage.setItem(BRUSH_KEY, JSON.stringify({ size: brush, grid: gridSnap })); } catch { /* jen se nezapamatuje */ } };
@@ -1329,11 +1332,49 @@ function drawOverlay(cw, ch) {
   }
   placeTextEdit(box && view !== 'frames' && view !== 'compare' && tool === 'move' && !drag ? box : null, cw / result.W, cw, ch);
   parts.push('<g id="line-preview" style="display:none"><line class="ruler-b"/><line class="ruler-w"/></g>');
+  parts.push('<g id="mirror-guide" style="display:none"><line class="mirror-b"/><line class="mirror"/><line class="mirror-b"/><line class="mirror"/></g>');
+  parts.push('<g id="brush-twins" style="display:none"><rect class="brush twin"/><rect class="brush twin"/><rect class="brush twin"/></g>');
   parts.push('<rect id="brush" class="brush" x="0" y="0" width="1" height="1" style="display:none"/>');
   svg.innerHTML = parts.join('');
   drawSnap();
   updateBrush();
   updateGrid();
+  updateMirror();
+}
+
+/** Tlačítko Zrcadlo a osa přes náhled, ať je vidět, podle čeho se kresba zrcadlí. */
+function updateMirror() {
+  const btn = $('#brush-mirror');
+  btn.dataset.mirror = String(mirror);
+  btn.setAttribute('aria-pressed', String(mirror > 0));
+  $('#mirror-mode').textContent = mirror ? `: ${MIRROR_NAMES[mirror]}` : '';
+  const g = document.getElementById('mirror-guide');
+  if (!g || !result) return;
+  const on = mirror > 0 && MIRROR_TOOLS.includes(tool) && view !== 'compare' && view !== 'original';
+  g.style.display = on ? '' : 'none';
+  if (!on) return;
+  const [vb, vw, hb, hw] = g.children, W = result.W, H = result.H;
+  for (const l of [vb, vw]) {
+    l.style.display = mirror & 1 ? '' : 'none';
+    for (const [a, v] of [['x1', W / 2], ['x2', W / 2], ['y1', 0], ['y2', H]]) l.setAttribute(a, v);
+  }
+  for (const l of [hb, hw]) {
+    l.style.display = mirror & 2 ? '' : 'none';
+    for (const [a, v] of [['x1', 0], ['x2', W], ['y1', H / 2], ['y2', H / 2]]) l.setAttribute(a, v);
+  }
+}
+
+const MIRROR_TIPS = [
+  'Zrcadlo vypnuté.',
+  'Zrcadlo zleva doprava: co nakreslíš na jedné půlce, objeví se i na druhé. Dalším klepnutím přepneš na shora dolů.',
+  'Zrcadlo shora dolů: co nakreslíš nahoře, objeví se i dole. Dalším klepnutím přepneš do čtyř.',
+  'Zrcadlo do čtyř: kresba se objeví ve všech čtyřech čtvrtinách, jako vločka. Dalším klepnutím zrcadlo vypneš.',
+];
+function cycleMirror() {
+  mirror = (mirror + 1) % 4;
+  if (!MIRROR_TOOLS.includes(tool)) setTool(lastPaintTool); // osa a zrcadlení jsou jen u kreslení
+  else updatePaintUi();
+  toast(MIRROR_TIPS[mirror]);
 }
 
 /** Mřížka nad náhledem při kreslení: po bodech od zvětšení 6×, v režimu mřížky po políčkách štětce. */
@@ -1454,11 +1495,25 @@ function brushCorner(x, y, size) {
   return { x: x - o, y: y - o };
 }
 
-/** Čtvercový štětec. */
+/** Čtvercový štětec; se zapnutým zrcadlem i jeho souměrné kopie. */
 function stamp(x, y, value) {
   const c = brushCorner(x, y, brush);
-  const xs = Math.max(0, c.x), ys = Math.max(0, c.y);
-  const y1 = Math.min(result.H, c.y + brush), x1 = Math.min(result.W, c.x + brush);
+  for (const m of mirrored(c.x, c.y, brush)) paintSquare(m.x, m.y, brush, value);
+}
+
+/** Čtverec v bodech (levý horní roh, strana) a jeho obrazy v zrcadle podle středu celého obrázku. */
+function mirrored(x, y, size) {
+  const out = [{ x, y }];
+  const mx = result.W - x - size, my = result.H - y - size;
+  if (mirror & 1) out.push({ x: mx, y });
+  if (mirror & 2) out.push({ x, y: my });
+  if (mirror === 3) out.push({ x: mx, y: my });
+  return out;
+}
+
+function paintSquare(cx, cy, size, value) {
+  const xs = Math.max(0, cx), ys = Math.max(0, cy);
+  const y1 = Math.min(result.H, cy + size), x1 = Math.min(result.W, cx + size);
   for (let yy = ys; yy < y1; yy++) {
     const row = yy * LAYER;
     for (let xx = xs; xx < x1; xx++) paintLayer[row + xx] = value;
@@ -1582,7 +1637,9 @@ viewCanvas.addEventListener('pointerdown', (e) => {
     if (!inside(q)) return;
     if (tool === 'picker') { pickFrom(q); return; }
     if (tool === 'fill') {
-      if (floodFill(q.x, q.y, paintValue())) { paintCount = Math.max(paintCount, 1); finishPaint(); }
+      let n = 0;
+      for (const m of mirrored(q.x, q.y, 1)) n += floodFill(m.x, m.y, paintValue());
+      if (n) { paintCount = Math.max(paintCount, 1); finishPaint(); }
       return;
     }
     stroke = { last: q, value: paintValue() };
@@ -1786,10 +1843,13 @@ function updatePaintUi() {
   $$('[data-tool]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === tool)));
   const painting = tool !== 'move';
   $('#paint-opts').hidden = !painting;
-  $('#brush-stepper').hidden = !(tool === 'pencil' || tool === 'eraser');
-  $('#brush-grid').hidden = !(tool === 'pencil' || tool === 'eraser');
+  // všechny nástroje kreslení mají stejnou lištu, co se k nástroji nehodí, je jen vypnuté: kdyby se tlačítka
+  // schovávala, na telefonu by se měnil počet řádků lišty a náhled by při přepnutí nástroje poskočil
+  const brushy = tool === 'pencil' || tool === 'eraser';
+  $$('#brush-stepper button').forEach((b) => { b.disabled = !brushy; });
+  $('#brush-stepper').classList.toggle('off', !brushy);
+  $('#brush-grid').disabled = !brushy;
   $('#brush-grid').setAttribute('aria-pressed', String(gridSnap));
-  $('#paint-color').hidden = tool === 'eraser';
   $('#paint-swatch').style.background = paintColor < 0 ? '' : rgbCss(inMode(paintColor));
   $('#paint-swatch').classList.toggle('none', paintColor < 0);
   renderQuickColors();
@@ -1798,6 +1858,7 @@ function updatePaintUi() {
   viewCanvas.dataset.tool = tool;
   updateBrush();
   updateGrid();
+  updateMirror();
 }
 
 /** Rámeček štětce pod myší. */
@@ -1815,9 +1876,18 @@ function updateBrush() {
       l.setAttribute('x2', hoverPx.x + 0.5); l.setAttribute('y2', hoverPx.y + 0.5);
     }
   }
-  if (!show) return;
   const size = tool === 'pencil' || tool === 'eraser' ? brush : 1;
-  const c = brushCorner(hoverPx.x, hoverPx.y, size);
+  const c = show ? brushCorner(hoverPx.x, hoverPx.y, size) : null;
+  // se zrcadlem ukáže, kam dopadnou i kopie
+  const twins = $('#brush-twins');
+  const copies = show && mirror && MIRROR_TOOLS.includes(tool) ? mirrored(c.x, c.y, size).slice(1) : [];
+  twins.style.display = copies.length ? '' : 'none';
+  [...twins.children].forEach((t, i) => {
+    const m = copies[i];
+    t.style.display = m ? '' : 'none';
+    if (m) for (const [a, v] of [['x', m.x], ['y', m.y], ['width', size], ['height', size]]) t.setAttribute(a, v);
+  });
+  if (!show) return;
   r.setAttribute('x', c.x);
   r.setAttribute('y', c.y);
   r.setAttribute('width', size);
@@ -1837,10 +1907,11 @@ function toggleGrid() {
   if (gridSnap && brush < 2) toast(`Mřížka kreslí velké body vedle sebe, štětec zvětši tlačítkem +${TOUCH ? '' : ' (nebo klávesou ])'}. Velikost 8 dá 16 × 16 políček na mapu, jako textura v Minecraftu.`);
 }
 $('#brush-grid').addEventListener('click', toggleGrid);
+$('#brush-mirror').addEventListener('click', cycleMirror);
 $('#paint-color').addEventListener('click', () => {
   pickColor('Barva tužky a výplně', paintColor, (b) => {
     setPaintColor(b);
-    if (tool === 'picker' || tool === 'move') setTool(lastPaintTool);
+    if (tool !== 'pencil' && tool !== 'fill') setTool(lastPaintTool);
     updatePaintUi();
   }, { transparent: true });
 });
@@ -1874,8 +1945,6 @@ function colorLabel(b) {
 
 function renderQuickColors() {
   const row = $('#quick-colors');
-  row.hidden = tool === 'eraser';
-  if (row.hidden) return;
   const had = row.contains(document.activeElement);
   row.replaceChildren(...quickColors().map((b) => {
     const btn = document.createElement('button');
@@ -1894,7 +1963,7 @@ $('#quick-colors').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-color]');
   if (!btn) return;
   setPaintColor(Number(btn.dataset.color));
-  if (tool === 'picker' || tool === 'move') setTool(lastPaintTool);
+  if (tool !== 'pencil' && tool !== 'fill') setTool(lastPaintTool); // i od gumy: barva znamená kreslit
   updatePaintUi();
   updateInfo(`Barva tužky: ${colorLabel(paintColor)}`);
 });
@@ -2291,6 +2360,7 @@ document.addEventListener('keydown', (e) => {
     updatePaintUi();
   }
   else if (key === 'm') toggleGrid();
+  else if (key === 'z') cycleMirror();
   else if (e.key === '+' || e.key === '=') setViewZoom(1);
   else if (e.key === '-') setViewZoom(-1);
   else if (e.key === '0') { autoView = true; layoutView(); }
