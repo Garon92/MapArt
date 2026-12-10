@@ -50,6 +50,35 @@ export function duplicate(id, copyId) {
   });
 }
 
+const sameData = (a, b) => a.state === b.state && (a.source?.url ?? null) === (b.source?.url ?? null);
+
+/**
+ * Obnova ze zálohy: mapy, které v seznamu ještě nejsou, nejnovější první a jen do volných míst,
+ * ať obnova nevytlačí žádnou mapu, co tu už je. Mapa se stejným obsahem (i kopie) se přeskočí,
+ * jiná verze mapy, která tu je, přibude jako kopie. Vrátí počty { added, same, full, failed }.
+ */
+export function importMany(items) {
+  return serial(async () => {
+    let all = await list();
+    const out = { added: 0, same: 0, full: 0, failed: 0 };
+    for (const it of [...items].sort((a, b) => b.meta.updated - a.meta.updated)) {
+      // porovnává se obsah, ne čas uložení: otevřená a zavřená mapa se uloží znovu, i když se nezměnila
+      let same = false;
+      for (const p of all.filter((p) => p.id === it.meta.id || p.title === it.meta.title)) {
+        const d = await load(p.id);
+        if (d && sameData(d, it.data)) { same = true; break; }
+      }
+      if (same) { out.same++; continue; }
+      if (all.length >= MAX) { out.full++; continue; }
+      const meta = all.some((p) => p.id === it.meta.id) ? { ...it.meta, id: newId(), copyOf: it.meta.title } : it.meta;
+      if (await put(meta, it.data, all)) { out.added++; all = await list(); } else out.failed++;
+    }
+    return out;
+  });
+}
+
+export const LIMIT = MAX;
+
 /** Smaže mapu a vrátí ji, ať jde smazání vrátit přes save(). */
 export function remove(id) {
   return serial(async () => {

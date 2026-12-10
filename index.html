@@ -129,8 +129,12 @@
           <section class="recent" id="recent" aria-labelledby="recent-title" hidden>
             <h2 class="templates-title" id="recent-title">Rozdělané mapy</h2>
             <div class="recent-list" id="recent-list"></div>
-            <button class="btn small recent-more" type="button" id="recent-more" aria-controls="recent-list" hidden>Zobrazit všechny</button>
-            <p class="hint recent-safari" id="recent-safari" hidden>Tenhle prohlížeč uložené mapy smaže, když MapArt asi týden neotevřeš. Mapu, o kterou nechceš přijít, si proto stáhni jako soubor (Stáhnout), ten jde kdykoli zase otevřít.</p>
+            <div class="recent-tools">
+              <button class="btn small recent-more" type="button" id="recent-more" aria-controls="recent-list" hidden>Zobrazit všechny</button>
+              <button class="btn small" type="button" id="backup-save" title="Všechny rozdělané mapy i s obrázky do jednoho souboru. Vrátíš je tlačítkem Otevřít soubor, i na jiném počítači nebo telefonu."><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.8 7.5 8 10.7l3.2-3.2M3 13.5h10"/></svg>Zálohovat všechny</button>
+              <button class="btn small" type="button" id="backup-load" title="Otevře soubor se zálohou a vrátí z něj mapy do Rozdělaných (žádnou, co tu už je, nepřepíše)">Obnovit ze zálohy…</button>
+            </div>
+            <p class="hint recent-safari" id="recent-safari" hidden>Tenhle prohlížeč uložené mapy smaže, když MapArt asi týden neotevřeš. Mapy, o které nechceš přijít, si proto zálohuj (Zálohovat všechny) nebo stáhni jako soubor, obojí jde kdykoli zase otevřít.</p>
           </section>
           <h2 class="templates-title">Nebo začni šablonou</h2>
           <!-- dlaždice jsou tu hned, obrázky do nich nakreslí app.js: na pomalém internetu se tak stránka po načtení neposune; hlídá test -->
@@ -669,7 +673,7 @@
       <h4 id="help-hotove">Hotové mapy</h4>
       <ul class="help-tips">
         <li>Stažený soubor jde kdykoli znovu otevřít a upravit přes <em>Otevřít soubor</em>.</li>
-        <li>Rozdělané mapy se samy ukládají v prohlížeči, najdeš je na úvodní stránce (tlačítko <em>Nový</em>). Prohlížeč je ale může smazat, třeba při mazání historie, takže mapu, na které ti záleží, si stáhni.</li>
+        <li>Rozdělané mapy se samy ukládají v prohlížeči, najdeš je na úvodní stránce (tlačítko <em>Nový</em>). Prohlížeč je ale může smazat, třeba při mazání historie, takže mapu, na které ti záleží, si stáhni. Všechny najednou uložíš tlačítkem <em>Zálohovat všechny</em> pod seznamem; zálohu pak otevřeš tlačítkem <em>Otevřít soubor</em>, i na jiném počítači nebo telefonu, a mapy se vrátí do Rozdělaných.</li>
         <li>MapArt funguje i bez internetu: když ho jednou otevřeš, příště se načte i offline, i s rozdělanými mapami a stažením souboru. Na telefonu si ho dej na plochu přes menu prohlížeče (<em>Přidat na plochu</em>).</li>
         <li>Stejnou mapu pro babičku i pro dědu? Po stažení první klikni v části Stáhnout na <em>Udělat kopii</em> a v kopii změň jen jméno nebo nápis. Kopii jde udělat i z rozdělané mapy na úvodní stránce.</li>
         <li class="mouse-only">Mapy jdou i do vlastního světa v Javě (hra jednoho hráče): v části Stáhnout klikni na <em>Soubory map…</em>, dostaneš soubory map, návod a příkazy pro chat.</li>

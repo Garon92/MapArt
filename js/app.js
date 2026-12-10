@@ -2768,10 +2768,11 @@ async function renderProjects() {
     }
     const name = projectName(p);
     const title = document.createElement('strong');
-    title.textContent = name;
+    title.textContent = p.title;
     const meta = document.createElement('small');
     const maps = p.columns * p.rows;
-    meta.textContent = `${fmtWhen(p.updated)} · ${maps} ${maps === 1 ? 'mapa' : maps < 5 ? 'mapy' : 'map'}`;
+    // „kopie“ je v řádku s datem: u dlouhého názvu by se na konci názvu ořízla
+    meta.textContent = `${name !== p.title ? 'kopie · ' : ''}${fmtWhen(p.updated)} · ${maps} ${maps === 1 ? 'mapa' : maps < 5 ? 'mapy' : 'map'}`;
     open.append(thumb, title, meta);
     open.addEventListener('click', () => openArchived(p.id));
     const del = document.createElement('button');
@@ -2805,6 +2806,84 @@ async function renderProjects() {
   more.textContent = recentAll ? 'Zobrazit méně' : `Zobrazit všechny (${all.length})`;
   more.setAttribute('aria-expanded', String(recentAll));
 }
+
+// ---------- záloha rozdělaných map ----------
+// Všechny rozdělané mapy i s obrázky do jednoho souboru: prohlížeč je může smazat (mazání historie,
+// Safari po týdnu) a na jiném telefonu nejsou. Zpátky se dostanou přes Otevřít soubor (openProject).
+const BACKUP_FORMAT = 'mapart-zaloha';
+const mapCount = (n) => `${n} ${plural(n, 'mapa', 'mapy', 'map')}`;
+const fmtMB = (b) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} kB` : `${(b / 1e6).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })} MB`);
+
+async function saveBackup() {
+  if (!$('#viewer').hidden) await archiveNow();
+  const parts = [];
+  let n = 0;
+  for (const meta of await projects.list()) {
+    const data = await projects.load(meta.id);
+    if (!data) continue;
+    parts.push(n ? ',' : '', JSON.stringify({ meta, data })); // po kusech: velké fotky nejdou do jednoho řetězce
+    n++;
+  }
+  if (!n) { toast('V Rozdělaných teď žádná mapa není, není co zálohovat.'); return; }
+  const day = new Date();
+  const stamp = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+  const blob = new Blob([`{"format":"${BACKUP_FORMAT}","version":1,"created":"${day.toISOString()}","projects":[`, ...parts, ']}'], { type: 'application/json' });
+  const name = `mapart-zaloha-${stamp}.json`;
+  download(blob, name);
+  toast(`Záloha je stažená: ${name} (${mapCount(n)}, ${fmtMB(blob.size)}). Mapy z ní vrátíš tlačítkem Otevřít soubor, i na jiném zařízení.`);
+}
+
+/** Položka zálohy, jak ji uloží projects.importMany; co nesedí, se zahodí (null). */
+function backupItem(it) {
+  const m = it?.meta, d = it?.data;
+  if (!m || typeof m !== 'object' || !d || typeof d.state !== 'string') return null;
+  try { if (typeof JSON.parse(d.state) !== 'object') return null; } catch { return null; }
+  const url = d.source?.url;
+  const source = typeof url === 'string' && /^data:image\//.test(url) ? { url, name: String(d.source.name ?? 'obrázek').slice(0, 120) } : null;
+  if (d.source && !source) return null; // obrázek mapy chybí nebo je poškozený: mapa by nešla otevřít
+  const meta = {
+    id: typeof m.id === 'string' && /^[a-z0-9]{4,24}$/.test(m.id) ? m.id : projects.newId(),
+    title: String(m.title ?? 'Bez názvu').replace(/\s+/g, ' ').trim().slice(0, 40) || 'Bez názvu',
+    updated: Number.isFinite(m.updated) ? m.updated : Date.now(),
+    columns: int(m.columns, 1, MAX_SIDE, 1),
+    rows: int(m.rows, 1, MAX_SIDE, 1),
+    thumb: typeof m.thumb === 'string' && m.thumb.startsWith('data:image/png;base64,') ? m.thumb : null,
+  };
+  if (typeof m.copyOf === 'string') meta.copyOf = m.copyOf.slice(0, 40);
+  return { meta, data: { state: d.state, source } };
+}
+
+async function restoreBackup(data) {
+  if (data.version !== 1 || !Array.isArray(data.projects)) {
+    throw new Error(Number.isInteger(data.version) && data.version > 1
+      ? 'Záloha je z novější verze MapArtu. Obnov stránku (F5), ať máš nejnovější, a zkus to znovu.'
+      : 'Záloha je poškozená, nejde z ní nic vrátit.');
+  }
+  const items = data.projects.map(backupItem).filter(Boolean);
+  const bad = data.projects.length - items.length;
+  if (!items.length) throw new Error(data.projects.length ? 'Záloha je poškozená, nejde z ní nic vrátit.' : 'V záloze žádná mapa není.');
+  if (!$('#viewer').hidden) await archiveNow(); // upravovaná mapa ať je v Rozdělaných dřív, než přibydou další
+  const r = await projects.importMany(items);
+  const parts = [];
+  if (r.added) parts.push(`Ze zálohy ${r.added === 1 ? 'se vrátila 1 mapa' : r.added < 5 ? `se vrátily ${r.added} mapy` : `se vrátilo ${r.added} map`}.`);
+  if (r.same) parts.push(r.added ? `${mapCount(r.same)} už ${plural(r.same, 'tu byla', 'tu byly', 'tu bylo')}.` : `Všechny mapy ze zálohy už v Rozdělaných jsou.`);
+  if (r.full) parts.push(`${mapCount(r.full)} se ${plural(r.full, 'nevešla', 'nevešly', 'nevešlo')}, Rozdělaných může být nejvýš ${projects.LIMIT}. Smaž ty nepotřebné a otevři zálohu znovu.`);
+  if (r.failed) parts.push(`Nepodařilo se uložit ${r.failed} ${plural(r.failed, 'mapu', 'mapy', 'map')}, prohlížeč nemá místo.`);
+  if (bad) parts.push(`${mapCount(bad)} v záloze ${plural(bad, 'byla poškozená', 'byly poškozené', 'bylo poškozených')}.`);
+  const onStart = $('#viewer').hidden;
+  if (r.added) recentAll = true; // vrácené mapy mají své původní datum, můžou být v seznamu až dole
+  if (onStart) {
+    renderProjects();
+    if (r.added) $('#recent').scrollIntoView({ block: 'start', behavior: smooth() });
+  }
+  const msg = parts.join(' ');
+  toast(msg, { error: !r.added && !r.same, action: !onStart && r.added ? { label: 'Ukázat', run: () => $('#new-btn').click() } : null });
+}
+
+$('#backup-save').addEventListener('click', () => {
+  saveBackup().catch(() => toast('Zálohu se nepodařilo udělat. Stáhni si aspoň nejdůležitější mapy jednotlivě (Stáhnout).', { error: true }));
+});
+$('#backup-load').addEventListener('click', () => $('#file-project').click());
 
 // kopie právě upravované mapy: nejdřív ji uložit, jak je, pak pokračovat v kopii
 $('#copy-project').addEventListener('click', async () => {
@@ -5584,6 +5663,7 @@ async function openProject(file) {
   } catch {
     throw new Error('Soubor není MapArt (.mapart.json).');
   }
+  if (data?.format === BACKUP_FORMAT) { await restoreBackup(data); return; }
   const parsed = parseFile(data);
   let settings = parsed.project?.settings;
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) settings = null;

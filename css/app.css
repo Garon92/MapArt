@@ -126,8 +126,10 @@ html { scroll-padding-top: calc(var(--header) + 8px); } /* prvek, na který se s
 .recent-thumb img { display: block; max-width: 100%; max-height: 100%; background: repeating-conic-gradient(var(--check-a) 0 25%, var(--check-b) 0 50%) 0 0 / 12px 12px; }
 .recent-open strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .recent-open small { color: var(--muted); font-size: 12px; }
-.recent-more { margin-top: 10px; }
+.recent-more { margin: 0; }
 .recent-safari { margin: 10px 0 0; }
+.recent-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.recent-tools .btn svg { margin-right: 4px; }
 .recent-del, .recent-dup { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; background: var(--card); box-shadow: 0 1px 3px rgb(0 0 0 / .25); font-size: 12px; opacity: 0; transition: opacity .15s; }
 .recent-dup { right: 34px; }
 .recent-dup svg { display: block; margin: auto; }
