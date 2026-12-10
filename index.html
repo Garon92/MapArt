@@ -28,8 +28,9 @@
   </script>
   <script>
     // GitHub Pages nechává prohlížeč držet každý soubor deset minut, takže po nové verzi může běžet
-    // starý kód, nebo směs, která se ani nespustí. Všechny soubory jedné verze mají stejné datum.
-    // Podle něj se zastaralé soubory stáhnou znovu a stránka se jednou obnoví. Rozdělaná práce
+    // starý kód, nebo směs, která se ani nespustí. Soubory jedné verze mají skoro stejné datum
+    // (nahrávají se pár sekund, takže se může lišit o sekundu); o víc než půl minuty starší soubor
+    // je z dřívější verze. Ten se stáhne znovu a stránka se jednou obnoví. Rozdělaná práce
     // zůstane, aplikace si ji průběžně ukládá.
     (function () {
       if (!/\.github\.io$/.test(location.hostname)) return;
@@ -38,6 +39,10 @@
       var checked = 0;
       function date(url, cache) {
         return fetch(url, { cache: cache }).then(function (r) { return r.headers.get('last-modified'); });
+      }
+      function stale(d, latest) {
+        var a = Date.parse(latest), b = Date.parse(d);
+        return a > 0 && b > 0 && a - b > 30000;
       }
       function files() {
         return performance.getEntriesByType('resource')
@@ -57,7 +62,7 @@
         date(root, 'no-store').then(function (latest) {
           running = latest;
           return Promise.all(files().map(function (url) { return date(url, 'force-cache'); })).then(function (dates) {
-            if (latest && dates.some(function (d) { return d && d !== latest; })) refresh(latest);
+            if (dates.some(function (d) { return stale(d, latest); })) refresh(latest);
           });
         }).catch(function () {});
       });

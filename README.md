@@ -84,7 +84,7 @@ npm test
 
 ## Nové verze
 
-GitHub Pages nechává prohlížeč držet každý soubor deset minut, takže hned po nasazení by mohl běžet starý kód, nebo směs, která se ani nespustí. Všechny soubory jedné verze mají stejné datum v hlavičce `Last-Modified`. Krátký skript v `index.html` podle něj pozná zastaralé soubory, stáhne je znovu a stránku jednou obnoví. Rozdělaná práce se při tom neztratí.
+GitHub Pages nechává prohlížeč držet každý soubor deset minut, takže hned po nasazení by mohl běžet starý kód, nebo směs, která se ani nespustí. Soubory jedné verze mají skoro stejné datum v hlavičce `Last-Modified` (nahrávají se pár sekund, takže se může lišit o sekundu). Krátký skript v `index.html` podle něj pozná zastaralé soubory (o víc než půl minuty starší než stránka), stáhne je znovu a stránku jednou obnoví. Rozdělaná práce se při tom neztratí.
 
 ## Zdroje a licence
 
