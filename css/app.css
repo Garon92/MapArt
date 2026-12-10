@@ -118,6 +118,7 @@ button { cursor: pointer; }
 .recent-open strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .recent-open small { color: var(--muted); font-size: 12px; }
 .recent-more { margin-top: 10px; }
+.recent-safari { margin: 10px 0 0; }
 .recent-del, .recent-dup { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; background: var(--card); box-shadow: 0 1px 3px rgb(0 0 0 / .25); font-size: 12px; opacity: 0; transition: opacity .15s; }
 .recent-dup { right: 34px; }
 .recent-dup svg { display: block; margin: auto; }

@@ -1639,8 +1639,26 @@ function scheduleSave() {
 
 function saveNow() {
   clearTimeout(saveTimer);
-  store.set('state', state);
+  store.set('state', state).then((ok) => { if (!ok) saveFailed(); });
   scheduleArchive();
+}
+
+// Když prohlížeč mapu uložit nedokáže, ať se to dítě dozví dřív, než o ni přijde (jednou za návštěvu).
+let saveWarned = false;
+function saveFailed() {
+  if (saveWarned || $('#viewer').hidden) return;
+  saveWarned = true;
+  toast('Mapu se nepodařilo uložit v prohlížeči (je plné úložiště, nebo tohle okno nic neukládá). Stáhni si ji jako soubor, ať o ni nepřijdeš.', { error: true, action: { label: 'Stáhnout', run: exportFile } });
+}
+
+// Trvalé úložiště: prohlížeč pak rozdělané mapy nesmaže, když mu dochází místo.
+// Chrome a Safari rozhodnou potichu, Firefox by se ptal oknem, tam se o něj neprosí.
+let persistAsked = false;
+function askPersist() {
+  if (persistAsked) return;
+  persistAsked = true;
+  if (/firefox/i.test(navigator.userAgent) || !navigator.storage?.persist) return;
+  navigator.storage.persisted().then((yes) => yes || navigator.storage.persist()).catch(() => {});
 }
 
 // ---------- rozdělané mapy ----------
@@ -1658,7 +1676,9 @@ async function archiveNow() {
   const data = { state: snapshot(), source: source ? { url: source.url, name: source.name } : null };
   await fresh();
   if (id !== projectId) return;
-  await projects.save({ id, title: projectTitle(), updated: Date.now(), columns: state.columns, rows: state.rows, thumb: makeThumb() }, data);
+  const ok = await projects.save({ id, title: projectTitle(), updated: Date.now(), columns: state.columns, rows: state.rows, thumb: makeThumb() }, data);
+  if (ok) askPersist();
+  else saveFailed();
 }
 
 function projectTitle() {
@@ -1720,6 +1740,11 @@ async function copyArchived(id, open) {
   toast('Teď upravuješ kopii. Původní mapa zůstala, jak je, v Rozdělaných na úvodní stránce.', { action: { label: 'Zpět na původní', run: () => openArchived(id) } });
 }
 
+// Safari (a v iPhonu a iPadu každý prohlížeč, všechny jedou na jeho jádře) maže data stránek,
+// které člověk asi týden neotevřel. Stažený soubor .mapart.json je proto jediná jistota.
+const WEBKIT_CAP = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  || (/safari/i.test(navigator.userAgent) && !/chrome|chromium|android|edg\//i.test(navigator.userAgent));
+
 let recentAll = false; // seznam rozdělaných map rozbalený celý
 async function renderProjects() {
   const all = (await projects.list()).filter((p) => p.id !== projectId || $('#viewer').hidden);
@@ -1768,6 +1793,7 @@ async function renderProjects() {
     return item;
   }));
   $('#recent').hidden = !all.length;
+  $('#recent-safari').hidden = !WEBKIT_CAP;
   // vidět jsou dva řádky, ať šablony neodjedou daleko dolů; zbytek ukáže tlačítko
   const limit = 2 * Math.max(1, Math.floor((box.clientWidth + 10) / 148));
   [...box.children].forEach((el, i) => { el.hidden = !recentAll && i >= limit; });

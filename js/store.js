@@ -1,5 +1,6 @@
 // Rozdělaná práce v prohlížeči (IndexedDB, obrázky jsou na localStorage moc velké).
-// Když úložiště nejde (anonymní okno), aplikace funguje dál, jen si nic nepamatuje.
+// Když úložiště nejde (anonymní okno, plný disk), aplikace funguje dál, jen si nic nepamatuje:
+// zápis vrátí false a aplikace na to jednou upozorní.
 const DB = 'mapart';
 const STORE = 'kv';
 let opening = null;
@@ -28,5 +29,5 @@ function run(mode, fn) {
 }
 
 export const get = (key) => run('readonly', (s) => s.get(key)).catch(() => undefined);
-export const set = (key, value) => run('readwrite', (s) => s.put(value, key)).catch(() => undefined);
-export const del = (key) => run('readwrite', (s) => s.delete(key)).catch(() => undefined);
+export const set = (key, value) => run('readwrite', (s) => s.put(value, key)).then(() => true, () => false);
+export const del = (key) => run('readwrite', (s) => s.delete(key)).then(() => true, () => false);

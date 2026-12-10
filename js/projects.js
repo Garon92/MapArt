@@ -3,7 +3,7 @@
 import * as store from './store.js';
 
 const LIST = 'projects';
-const MAX = 20;
+const MAX = 40;
 
 let chain = Promise.resolve();
 /** Zápisy jdou po sobě, ať si dva souběžné nepřepíšou seznam. */
@@ -18,22 +18,23 @@ export async function list() {
 
 export const load = (id) => store.get(`p:${id}`);
 
+/** Zapíše mapu i seznam; false = úložiště zápis nevzalo (plné, anonymní okno) a seznam zůstal, jak byl. */
 async function put(meta, data, all) {
-  await store.set(`p:${meta.id}`, data);
+  if (!(await store.set(`p:${meta.id}`, data))) return false;
   const rest = all.filter((p) => p.id !== meta.id);
   rest.unshift(meta);
   rest.sort((a, b) => b.updated - a.updated);
   for (const old of rest.splice(MAX)) await store.del(`p:${old.id}`);
-  await store.set(LIST, rest);
+  return store.set(LIST, rest);
 }
 
-/** Uloží mapu a posune ji v seznamu nahoru. Nejstarší nad limit vypadnou. */
+/** Uloží mapu a posune ji v seznamu nahoru. Nejstarší nad limit vypadnou. Vrátí, jestli se zápis povedl. */
 export function save(meta, data) {
   return serial(async () => {
     const all = await list();
     // kopie si nese název mapy, ze které vznikla (podle něj se jí v seznamu ukáže „kopie“)
     const old = all.find((p) => p.id === meta.id);
-    await put(old?.copyOf && !('copyOf' in meta) ? { ...meta, copyOf: old.copyOf } : meta, data, all);
+    return put(old?.copyOf && !('copyOf' in meta) ? { ...meta, copyOf: old.copyOf } : meta, data, all);
   });
 }
 
@@ -45,8 +46,7 @@ export function duplicate(id, copyId) {
     const data = await load(id);
     if (!meta || !data) return null;
     const copy = { ...meta, id: copyId, updated: Date.now(), copyOf: meta.title };
-    await put(copy, data, all);
-    return copy;
+    return (await put(copy, data, all)) ? copy : null;
   });
 }
 
