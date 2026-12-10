@@ -201,6 +201,16 @@ function decodeImage(url) {
   });
 }
 
+/**
+ * Na kolik bodů se předloha nakreslí. Mapy mají nejvýš 1024 bodů, delší strana 2048 tedy stačí
+ * i na dvojnásobné přiblížení. Velmi protáhlý obrázek (pruh s nápisem, panorama) si ale nechá
+ * aspoň 256 bodů na kratší straně, jinak by se na mapách rozmazal (10000 × 100 by zbylo 2048 × 20).
+ */
+function rasterScale(w, h) {
+  return Math.min(Math.max(2048 / Math.max(w, h), 256 / Math.min(w, h)), 16384 / Math.max(w, h));
+}
+const keepScale = (w, h) => Math.min(1, rasterScale(w, h)); // zmenšuje se, nezvětšuje
+
 /** Postupně zmenšované kopie: zmenšení v jednom kroku by bylo zubaté. */
 function buildMips(img) {
   const levels = [img];
@@ -241,8 +251,8 @@ async function loadSource(input, name, size) {
     let img = await decodeImage(objUrl ?? url);
     let w = img.naturalWidth, h = img.naturalHeight;
     if (!w || !h) throw new Error('Obrázek je prázdný.');
-    if ((size ?? (file ? file.size : url.length * 0.75)) > SAVED_SOURCE_LIMIT || Math.max(w, h) > 2048) {
-      // velkou fotku zmenšíme: mapy mají nejvýš 1024 bodů, 2048 stačí i na dvojnásobné přiblížení
+    if ((size ?? (file ? file.size : url.length * 0.75)) > SAVED_SOURCE_LIMIT || keepScale(w, h) < 1) {
+      // velkou fotku zmenšíme (rasterScale): víc bodů mapy nepotřebují
       // a stažený soubor (fotka je v něm kvůli dalším úpravám) se pak vejde i do zprávy na Discordu
       const opaque = file ? file.type === 'image/jpeg' : url.startsWith('data:image/jpeg');
       ({ url, w, h } = await shrinkImage(img, w, h, opaque));
@@ -257,22 +267,30 @@ async function loadSource(input, name, size) {
   }
 }
 
-/** Zmenší obrázek na nejvýš 2048 bodů a vrátí ho jako data URL (JPEG, s průhledností PNG). */
+/** Zmenší obrázek (rasterScale) a vrátí ho jako data URL (JPEG, s průhledností PNG). */
 async function shrinkImage(img, w, h, opaque) {
-  const k = Math.min(1, 2048 / Math.max(w, h));
+  const k = keepScale(w, h);
   const tw = Math.max(1, Math.round(w * k)), th = Math.max(1, Math.round(h * k));
-  // půlí se jen tolikrát, kolik je potřeba: zmenšení víc než na polovinu najednou by bylo zubaté
   let cur = img, cw = w, ch = h;
-  while (Math.round(cw / 2) >= tw && Math.round(ch / 2) >= th && Math.max(cw, ch) > 64) {
-    cw = Math.max(1, Math.round(cw / 2));
-    ch = Math.max(1, Math.round(ch / 2));
+  const step = (nw, nh) => {
     const c = document.createElement('canvas');
-    c.width = cw; c.height = ch;
+    c.width = nw; c.height = nh;
     const x = c.getContext('2d');
     x.imageSmoothingEnabled = true;
     x.imageSmoothingQuality = 'high';
-    x.drawImage(cur, 0, 0, cw, ch);
-    cur = c;
+    x.drawImage(cur, 0, 0, nw, nh);
+    cur = c; cw = nw; ch = nh;
+  };
+  // iPhone nevytvoří plátno větší než asi 16,7 milionu bodů (místo obrázku by zůstalo prázdné):
+  // obří fotka (108 Mpx) se proto nejdřív zmenší rovnou pod tuhle mez
+  const MAX_AREA = 16e6;
+  if ((cw / 2) * (ch / 2) > MAX_AREA) {
+    const f = Math.sqrt(MAX_AREA / (cw * ch));
+    step(Math.max(tw, Math.floor(cw * f)), Math.max(th, Math.floor(ch * f)));
+  }
+  // půlí se jen tolikrát, kolik je potřeba: zmenšení víc než na polovinu najednou by bylo zubaté
+  while (Math.round(cw / 2) >= tw && Math.round(ch / 2) >= th && Math.max(cw, ch) > 64) {
+    step(Math.max(1, Math.round(cw / 2)), Math.max(1, Math.round(ch / 2)));
   }
   const c = document.createElement('canvas');
   c.width = tw; c.height = th;
@@ -315,12 +333,12 @@ const wrap = $('#canvas-wrap');
 const fontsReady = new Set();
 
 /**
- * Kopie zdroje s průhledným pozadím (nejvýš 2048 bodů, víc mapy nepotřebují).
+ * Kopie zdroje s průhledným pozadím (velikost podle rasterScale, víc mapy nepotřebují).
  * Pamatuje si poslední citlivost, ať se při kreslení a posouvání nepočítá znovu.
  */
 function cutSource(s, tol) {
   if (s.cut?.tol === tol) return s.cut;
-  const k = Math.min(1, 2048 / Math.max(s.w, s.h));
+  const k = keepScale(s.w, s.h);
   const w = Math.max(1, Math.round(s.w * k)), h = Math.max(1, Math.round(s.h * k));
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
@@ -3654,7 +3672,7 @@ async function openProject(file) {
 
 /**
  * SVG bez pevné velikosti prohlížeč vykreslí jen 300 × 150 bodů. Dostane velikost podle viewBoxu
- * (delší strana 2048), takže zůstane ostré i na víc mapách.
+ * (rasterScale: delší strana 2048, u pruhu aspoň 256 na kratší), takže zůstane ostré i na víc mapách.
  */
 async function svgDataUrl(file) {
   const doc = new DOMParser().parseFromString(await file.text(), 'image/svg+xml');
@@ -3667,21 +3685,27 @@ async function svgDataUrl(file) {
     if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) { w = vb[2]; h = vb[3]; } else { w = 300; h = 150; }
   }
   if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-  const k = 2048 / Math.max(w, h);
+  const k = rasterScale(w, h);
   svg.setAttribute('width', String(Math.max(1, Math.round(w * k))));
   svg.setAttribute('height', String(Math.max(1, Math.round(h * k))));
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
 }
 
-/** Kresba, logo nebo nápis (pár čistých barev), ne fotka. Pozná se na zmenšené kopii do 256 bodů. */
-function looksFlat(src) {
+/**
+ * Jak obrázek vypadá, podle zmenšené kopie do 256 bodů: flat = kresba, logo nebo nápis (pár čistých
+ * barev), ne fotka; empty = (skoro) celý průhledný, na mapách by z něj nic nebylo.
+ */
+function imageLook(src) {
   const lvl = src.mips.find((m) => Math.max(m.naturalWidth || m.width, m.naturalHeight || m.height) <= 256) ?? src.mips[src.mips.length - 1];
   const w = lvl.naturalWidth || lvl.width, h = lvl.naturalHeight || lvl.height;
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const x = c.getContext('2d', { willReadFrequently: true });
   x.drawImage(lvl, 0, 0, w, h);
-  return topColorShare(x.getImageData(0, 0, w, h).data) >= 0.85;
+  const data = x.getImageData(0, 0, w, h).data;
+  let seen = 0;
+  for (let i = 3; i < data.length; i += 4) if (data[i] >= 128) seen++;
+  return { flat: topColorShare(data) >= 0.85, empty: seen < Math.max(1, (w * h) / 5000) };
 }
 
 async function openImage(file) {
@@ -3693,7 +3717,8 @@ async function openImage(file) {
   Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, cutout: false, paint: [] });
   decodePaint([]);
   const small = Math.max(source.w, source.h) <= 160;
-  const flat = !small && looksFlat(source);
+  const look = imageLook(source);
+  const flat = !small && look.flat;
   state.pixelArt = small;
   // rozptyl: kresbě a logu dělá tečky v plochách, fotce bez něj vzniknou pruhy
   const ditherOn = !small && !flat && state.dither === 'none';
@@ -3705,11 +3730,12 @@ async function openImage(file) {
   render();
   resetHistory();
   saveNow();
-  const note = small ? 'Je malý, zapnul jsem ostré pixely a vypnul rozptyl barev.'
+  const note = look.empty ? 'Je celý průhledný, na mapách z něj nic nebude.'
+    : small ? 'Je malý, zapnul jsem ostré pixely a vypnul rozptyl barev.'
     : flat ? 'Vypadá jako kresba nebo logo, vypnul jsem rozptyl barev.'
       : ditherOn ? 'Vypadá jako fotka, zapnul jsem rozptyl barev.' : '';
   if (prev) toast(`Nový obrázek: ${source.name}. ${note}`.trim(), undoAction(prev));
-  else if (note) toast(note.replace(/^Je malý, /, 'Malý obrázek: ').replace(/^Vypadá jako/, 'Obrázek vypadá jako'));
+  else if (note) toast(note.replace(/^Je malý, /, 'Malý obrázek: ').replace(/^Vypadá jako/, 'Obrázek vypadá jako').replace(/^Je celý/, 'Obrázek je celý'));
 }
 
 async function openFile(file) {
@@ -3731,11 +3757,27 @@ async function openFile(file) {
   } catch (err) {
     const msg = heic
       ? 'Fotku ve formátu HEIC z iPhonu tenhle prohlížeč neumí otevřít. Ulož ji jako JPG, nebo ji vyber přímo v iPhonu, ten ji převede sám.'
-      : err.message || 'Soubor nejde otevřít.';
+      : openError(err);
     toast(msg, { error: true });
   } finally {
     if ($('#toast').textContent === waiting) $('#toast').classList.remove('show');
   }
+}
+
+/**
+ * Hláška pro chybu při otevírání: vlastní hlášky aplikace (česky) projdou, technické chyby
+ * prohlížeče (anglicky, třeba „The operation is insecure.“) se nahradí srozumitelnou radou.
+ */
+function openError(err) {
+  if (err?.name === 'SecurityError') return 'Tenhle obrázek prohlížeč nedovolí přečíst (bývá to SVG s vloženým textem nebo stránkou). Ulož ho jako PNG a zkus to znovu.';
+  if (err instanceof RangeError || err?.name === 'QuotaExceededError' || /memory|allocat/i.test(err?.message ?? '')) {
+    return 'Obrázek je na tohle zařízení moc velký, došla paměť. Zmenši ho a zkus to znovu.';
+  }
+  if (err instanceof DOMException || err instanceof TypeError || !err?.message) {
+    console.error(err);
+    return 'Soubor nejde otevřít. Ulož obrázek jako PNG nebo JPG a zkus to znovu.';
+  }
+  return err.message;
 }
 
 /** Počká na vykreslení stránky (ve skryté kartě nejvýš 100 ms, tam se nevykresluje). */
