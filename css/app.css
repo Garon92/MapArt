@@ -584,3 +584,14 @@ div.block-row::after { content: ''; flex: none; width: 1.2em; } /* stejné zarov
   .picker-grid button.on { outline: 3px solid Highlight; outline-offset: 1px; }
   .text-card.active, .color-row[aria-expanded='true'] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+
+/* koláž z fotek: mřížka náhledů, klepnutím na dvě se prohodí */
+.seg.wrap { flex-wrap: wrap; max-width: 100%; }
+.collage-grid { --c: 2; display: grid; grid-template-columns: repeat(var(--c), minmax(0, 1fr)); gap: 6px; width: min(100%, calc(var(--c) * 150px)); margin: 10px auto; }
+.collage-cell { position: relative; aspect-ratio: 1; min-width: 0; }
+.collage-photo { width: 100%; height: 100%; padding: 0; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; background: var(--paper); color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; display: grid; place-items: center; }
+.collage-photo canvas { display: block; width: 100%; height: 100%; }
+.collage-photo[aria-pressed='true'] { outline: 3px solid var(--accent); outline-offset: 2px; }
+.collage-cell.empty .collage-photo { border-style: dashed; background: transparent; }
+.collage-remove { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: rgb(0 0 0 / .62); color: #fff; font-size: 13px; line-height: 26px; cursor: pointer; }
+.collage-remove:hover { background: rgb(0 0 0 / .8); }

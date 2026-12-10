@@ -5611,13 +5611,14 @@ function imageLook(src) {
   return { flat: topColorShare(data) >= 0.85, empty: seen < Math.max(1, (w * h) / 5000) };
 }
 
-async function openImage(file) {
+async function openImage(file, { grid = null, message = '' } = {}) {
   const svg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
   // velkou fotku čte loadSource rovnou ze souboru, malou je rychlejší přečíst najednou
   const input = svg ? await svgDataUrl(file) : file.size > 1.5e6 ? file : await readDataUrl(file);
   const prev = stash();
   await setSource(input, file.name, svg ? input.length : file.size);
   Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, cutout: false, paint: [] });
+  if (grid) Object.assign(state, { columns: grid[0], rows: grid[1], fit: 'cover' }); // koláž: fotky přesně na mapy
   decodePaint([]);
   const small = Math.max(source.w, source.h) <= 160;
   const look = imageLook(source);
@@ -5637,7 +5638,8 @@ async function openImage(file) {
     : small ? 'Je malý, zapnul jsem ostré pixely a vypnul rozptyl barev.'
     : flat ? 'Vypadá jako kresba nebo logo, vypnul jsem rozptyl barev.'
       : ditherOn ? 'Vypadá jako fotka, zapnul jsem rozptyl barev.' : '';
-  if (prev) toast(`Nový obrázek: ${source.name}. ${note}`.trim(), undoAction(prev));
+  if (message) toast(message, undoAction(prev));
+  else if (prev) toast(`Nový obrázek: ${source.name}. ${note}`.trim(), undoAction(prev));
   else if (note) toast(note.replace(/^Je malý, /, 'Malý obrázek: ').replace(/^Vypadá jako/, 'Obrázek vypadá jako').replace(/^Je celý/, 'Obrázek je celý'));
 }
 
@@ -5717,10 +5719,262 @@ $('#image-btn').addEventListener('click', () => $('#file-image').click());
 $('#open-btn').addEventListener('click', () => $('#file-project').click());
 for (const id of ['#file-image', '#file-project']) {
   $(id).addEventListener('change', (e) => {
-    openFile(e.target.files[0]);
+    const files = [...e.target.files];
+    if (id === '#file-image' && files.length > 1) openCollage(files);
+    else openFile(files[0]);
     e.target.value = '';
   });
 }
+$('#file-collage').addEventListener('change', (e) => {
+  if (e.target.files.length) openCollage([...e.target.files]);
+  e.target.value = '';
+});
+$('#collage-btn').addEventListener('click', () => $('#file-collage').click());
+
+// ---------- koláž z více fotek ----------
+// Fotky se poskládají do mřížky, každá na své mapy (čtverec na střed, u fotky na výšku o kus výš,
+// kde bývají obličeje). Výsledek je jeden obrázek, dál se upravuje jako každý jiný.
+const COLLAGE_MAX = 16;
+const COLLAGE_THUMB = 160;
+const collage = { photos: [], order: [], c: 1, r: 1, k: 1, pick: -1, busy: false };
+const fotek = (n) => `${n} ${plural(n, 'fotka', 'fotky', 'fotek')}`;
+
+/** Rozložení pro n fotek: c × r map bez prázdného řádku i sloupce, nejdřív nejčtvercovější s nejméně prázdnými místy. */
+function collageLayouts(n) {
+  const out = [];
+  for (let r = 1; r <= 8; r++) {
+    for (let c = 1; c <= 8; c++) {
+      if (c * r < n || (c - 1) * r >= n || c * (r - 1) >= n) continue;
+      out.push({ c, r, score: Math.abs(Math.log(c / r)) + (c * r - n) * 1.2 });
+    }
+  }
+  return out.sort((a, b) => a.score - b.score || b.c - a.c).slice(0, 6);
+}
+
+/** Čtverec z fotky zmenšený na size bodů: na střed, u fotky na výšku o kus výš; zmenšuje se půlením po krocích. */
+function squareCrop(img, size) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  let cs = Math.min(w, h), sx = (w - cs) / 2, sy = (h - cs) * (h > w ? 0.4 : 0.5), cur = img;
+  const smooth = Math.max(w, h) > 160; // malý pixel art zůstane ostrý
+  while (smooth && cs / 2 >= size) {
+    const n = Math.max(1, Math.round(cs / 2));
+    const c = document.createElement('canvas');
+    c.width = c.height = n;
+    const x = c.getContext('2d');
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(cur, sx, sy, cs, cs, 0, 0, n, n);
+    cur = c; sx = 0; sy = 0; cs = n;
+  }
+  const out = document.createElement('canvas');
+  out.width = out.height = size;
+  const x = out.getContext('2d');
+  x.imageSmoothingEnabled = smooth;
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(cur, sx, sy, cs, cs, 0, 0, size, size);
+  return out;
+}
+
+/** Fotka ze souboru jako čtverec size × size (vždy jen jedna rozbalená naráz, na telefonu by jinak došla paměť). */
+async function photoSquare(file, size) {
+  const svg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+  const url = svg ? await svgDataUrl(file) : URL.createObjectURL(file);
+  try {
+    return squareCrop(await decodeImage(url), size);
+  } finally {
+    if (!svg) URL.revokeObjectURL(url);
+  }
+}
+
+/** Po změně počtu fotek: rozložení zůstane, když se do něj vejdou bez prázdného řádku, jinak to nejlepší. Pořadí zůstane. */
+function relayoutCollage() {
+  const seq = collage.order.filter(Boolean);
+  for (const p of collage.photos) if (!seq.includes(p)) seq.push(p);
+  const n = seq.length;
+  const fits = (l) => l.c * l.r >= n && (l.c - 1) * l.r < n && l.c * (l.r - 1) < n;
+  if (!n) Object.assign(collage, { c: 1, r: 1 });
+  else if (!fits(collage)) Object.assign(collage, collageLayouts(n)[0]);
+  if (collage.c * collage.k > 8 || collage.r * collage.k > 8) collage.k = 1;
+  collage.order = Array.from({ length: collage.c * collage.r }, (_, i) => seq[i] ?? null);
+  collage.pick = -1;
+}
+
+function renderCollage() {
+  const { c, r, k, order, photos } = collage;
+  const n = photos.length;
+  const grid = $('#collage-grid');
+  grid.style.setProperty('--c', String(c));
+  grid.replaceChildren(...order.map((p, i) => {
+    const cell = document.createElement('div');
+    cell.className = `collage-cell${p ? '' : ' empty'}`;
+    cell.setAttribute('role', 'listitem');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'collage-photo';
+    b.dataset.i = String(i);
+    b.setAttribute('aria-pressed', String(collage.pick === i));
+    cell.append(b);
+    if (!p) {
+      b.textContent = 'prázdné';
+      b.setAttribute('aria-label', `${i + 1}. prázdné místo`);
+      return cell;
+    }
+    b.setAttribute('aria-label', `${i + 1}. ${p.name}`);
+    b.title = p.name;
+    if (p.thumb) b.append(p.thumb);
+    else b.textContent = 'Načítám…';
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'collage-remove';
+    x.dataset.remove = String(i);
+    x.setAttribute('aria-label', `Odebrat ${p.name}`);
+    x.title = 'Odebrat z koláže';
+    x.textContent = '✕';
+    cell.append(x);
+    return cell;
+  }));
+  $('#collage-layouts').replaceChildren(...(n ? collageLayouts(n) : []).map((l) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.c = String(l.c);
+    b.dataset.r = String(l.r);
+    b.textContent = l.r === 1 && l.c > 1 ? `${l.c} vedle sebe` : l.c === 1 && l.r > 1 ? `${l.r} pod sebou` : `${l.c} × ${l.r}`;
+    b.setAttribute('aria-pressed', String(l.c === c && l.r === r));
+    return b;
+  }));
+  $('#collage-size-field').hidden = !n || c * 2 > 8 || r * 2 > 8;
+  $$('#collage-size [data-k]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.k) === k)));
+  const cols = c * k, rows = r * k, maps = cols * rows, empty = order.filter((p) => !p).length;
+  $('#collage-info').textContent = !n ? 'Přidej fotky tlačítkem + Přidat fotky.'
+    : `${fotek(n)} na ${maps === 1 ? 'jedné mapě' : `${cols} × ${rows} mapách (${maps} ${plural(maps, 'mapa', 'mapy', 'map')})`}${n > 1 ? `, každá fotka na ${k === 1 ? 'jedné mapě' : '2 × 2 mapách'}` : ''}.`
+      + (empty ? ` ${empty === 1 ? 'Jedno místo zůstane bílé' : `${empty} místa zůstanou bílá`}, můžeš tam dát nápis.` : '');
+  $('#collage-make').disabled = !n || collage.busy || photos.some((p) => !p.thumb);
+  $('#collage-make').textContent = collage.busy ? 'Skládám…' : 'Udělat koláž';
+  $('#collage-add').disabled = n >= COLLAGE_MAX || collage.busy;
+}
+
+/** Fotky do koláže (otevře okno, když není otevřené). Náhledy se dělají po jedné, okno je ukazuje postupně. */
+async function openCollage(files) {
+  const dlg = $('#collage-dialog');
+  if (!dlg.open) {
+    if (document.querySelector('dialog[open]')) return;
+    Object.assign(collage, { photos: [], order: [], c: 1, r: 1, k: 1, pick: -1, busy: false });
+  }
+  const isImage = (f) => (f.type ? f.type.startsWith('image/') : /\.(png|jpe?g|gif|webp|avif|bmp|svg|hei[cf])$/i.test(f.name));
+  const images = files.filter(isImage);
+  const room = COLLAGE_MAX - collage.photos.length;
+  const added = images.slice(0, Math.max(0, room)).map((file) => ({ file, name: file.name, thumb: null }));
+  collage.photos.push(...added);
+  relayoutCollage();
+  renderCollage();
+  if (!dlg.open) dlg.showModal();
+  if (images.length > room) toast(`Koláž má nejvýš ${COLLAGE_MAX} fotek, ${images.length - room === 1 ? 'jednu jsem vynechal' : `${images.length - room} jsem vynechal`}.`);
+  else if (images.length < files.length) toast('Do koláže jdou jen obrázky, ostatní soubory jsem vynechal.');
+  const failed = [];
+  for (const p of added) {
+    try {
+      p.thumb = await photoSquare(p.file, COLLAGE_THUMB);
+    } catch {
+      failed.push(p);
+    }
+    if (dlg.open) renderCollage();
+  }
+  if (failed.length) {
+    collage.photos = collage.photos.filter((p) => !failed.includes(p));
+    collage.order = collage.order.map((p) => (failed.includes(p) ? null : p));
+    relayoutCollage();
+    renderCollage();
+    const heic = failed.some((p) => /\.(heic|heif)$/i.test(p.name) || /hei[cf]/i.test(p.file.type));
+    toast(`${failed.length === 1 ? `Fotku ${failed[0].name} nejde otevřít` : `${fotek(failed.length)} nejde otevřít`}, v koláži nebude${failed.length === 1 ? '' : 'ou'}.${heic ? ' Fotky HEIC z iPhonu ulož jako JPG, nebo je vyber přímo v iPhonu.' : ''}`, { error: true });
+  }
+}
+
+/** Složí koláž do jednoho obrázku: na mapu aspoň 2 body fotky na bod mapy, celkem nejvýš 2048 bodů na delší straně. */
+async function composeCollage() {
+  const { c, r, k, order } = collage;
+  const cell = Math.min(512 * k, Math.floor(2048 / Math.max(c, r)));
+  const canvas = document.createElement('canvas');
+  canvas.width = cell * c;
+  canvas.height = cell * r;
+  const x = canvas.getContext('2d');
+  x.fillStyle = '#fff'; // prázdné místo a průhledné kusy fotek
+  x.fillRect(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < order.length; i++) {
+    if (order[i]) x.drawImage(await photoSquare(order[i].file, cell), (i % c) * cell, Math.floor(i / c) * cell);
+  }
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+  if (!blob) throw new Error('Koláž se nepovedlo složit, zkus méně fotek.');
+  const n = order.filter(Boolean).length;
+  return new File([blob], `Koláž (${fotek(n)})`, { type: 'image/jpeg' });
+}
+
+$('#collage-grid').addEventListener('click', (e) => {
+  const rm = e.target.closest('[data-remove]');
+  if (rm) {
+    const i = Number(rm.dataset.remove);
+    const p = collage.order[i];
+    collage.photos.splice(collage.photos.indexOf(p), 1);
+    collage.order[i] = null;
+    relayoutCollage();
+    renderCollage();
+    // fokus na místo, kde fotka byla (nebo na poslední), ať se z klávesnice nedostane pryč z okna
+    ($(`#collage-grid .collage-photo[data-i="${Math.min(i, collage.order.length - 1)}"]`) ?? $('#collage-add')).focus();
+    return;
+  }
+  const b = e.target.closest('.collage-photo');
+  if (!b) return;
+  const i = Number(b.dataset.i);
+  if (collage.pick < 0) {
+    if (collage.order[i]) collage.pick = i;
+  } else if (collage.pick === i) collage.pick = -1;
+  else {
+    const o = collage.order;
+    [o[collage.pick], o[i]] = [o[i], o[collage.pick]];
+    collage.pick = -1;
+  }
+  renderCollage();
+  $(`#collage-grid .collage-photo[data-i="${i}"]`)?.focus();
+});
+$('#collage-layouts').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-c]');
+  if (!b) return;
+  collage.c = Number(b.dataset.c);
+  collage.r = Number(b.dataset.r);
+  relayoutCollage();
+  renderCollage();
+  $(`#collage-layouts [data-c="${collage.c}"][data-r="${collage.r}"]`)?.focus();
+});
+$('#collage-size').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-k]');
+  if (!b) return;
+  collage.k = Number(b.dataset.k);
+  renderCollage();
+});
+$('#collage-add').addEventListener('click', () => $('#file-collage').click());
+for (const b of $$('#collage-dialog [data-close]')) b.addEventListener('click', () => $('#collage-dialog').close());
+$('#collage-dialog').addEventListener('close', () => {
+  if (!collage.busy) Object.assign(collage, { photos: [], order: [], pick: -1 }); // fotky z paměti pryč
+});
+$('#collage-make').addEventListener('click', async () => {
+  if (collage.busy) return;
+  collage.busy = true;
+  renderCollage();
+  const n = collage.photos.length;
+  try {
+    const file = await composeCollage();
+    const cols = collage.c * collage.k, rows = collage.r * collage.k;
+    collage.busy = false;
+    $('#collage-dialog').close();
+    opened = true;
+    await openImage(file, {
+      grid: [cols, rows],
+      message: `Koláž: ${fotek(n)} na ${cols * rows === 1 ? 'jedné mapě' : `${cols} × ${rows} mapách`}. Nápis přidáš v části Nápisy a QR kódy.`,
+    });
+  } catch (err) {
+    collage.busy = false;
+    if ($('#collage-dialog').open) renderCollage();
+    toast(openError(err), { error: true });
+  }
+});
 
 // Obrázek přetažený z jiné stránky často nepřinese soubor, jen svou adresu (nebo kousek stránky s ním).
 // Bez obsluhy by prohlížeč odešel z aplikace a obrázek otevřel sám.
@@ -5787,10 +6041,13 @@ document.addEventListener('drop', (e) => {
   const kind = dragKind(e.dataTransfer, e.target);
   innerDrag = false;
   if (kind === 'file') {
-    const file = e.dataTransfer.files[0];
-    if (!file) return;
+    const files = [...e.dataTransfer.files];
+    if (!files.length) return;
     e.preventDefault();
-    openFile(file);
+    const pictures = files.filter((f) => !/\.json$/i.test(f.name) && f.type !== 'application/json');
+    // víc fotek najednou (nebo do otevřeného okna koláže) = koláž
+    if (pictures.length > 1 || (pictures.length && $('#collage-dialog').open)) openCollage(pictures);
+    else openFile(files[0]);
   } else if (kind === 'url') {
     e.preventDefault(); // jinak prohlížeč odejde na přetaženou stránku
     const url = droppedImageUrl(e.dataTransfer);
@@ -6106,6 +6363,11 @@ const TEMPLATES = [
     }),
   },
   {
+    // koláž: dlaždice otevře výběr fotek, šablona sama je jen bílý podklad pro náhled
+    id: 'collage', name: 'Koláž', collage: true,
+    make: () => ({ background: C.snow, texts: [] }),
+  },
+  {
     id: 'blank', name: 'Jen nápis',
     make: () => ({ background: PAPER, texts: [T('Ahoj!', 0.5, 3, C.black)] }),
   },
@@ -6126,6 +6388,28 @@ function drawTileHint(ctx) {
   for (const [x, y] of heart.px) ctx.fillRect(ox + x * cell, oy + y * cell, cell, cell);
   ctx.fillStyle = 'rgb(0 0 0 / .14)';
   for (let i = cell; i < 128; i += cell) { ctx.fillRect(i, 0, 1, 128); ctx.fillRect(0, i, 128, 1); }
+}
+
+/** Dlaždice Koláž: čtyři „fotky“ (louka, moře, západ slunce, hory) v mřížce 2 × 2. */
+function drawCollageHint(ctx) {
+  const fill = (b, x, y, w, h) => { ctx.fillStyle = rgbCss(b); ctx.fillRect(x, y, w, h); };
+  const photos = [
+    [C.sky, C.leaves, C.yellow], // louka se sluncem
+    [C.diamond, C.blue, C.sand], // moře a písek
+    [C.gold, C.purple, C.red], // západ slunce nad kopci
+    [C.night, 11 * 4 + 2, C.snow], // kamenná hora se sněhem v noci
+  ];
+  photos.forEach(([sky, ground, extra], i) => {
+    const x = 4 + (i % 2) * 62, y = 4 + Math.floor(i / 2) * 62;
+    fill(sky, x, y, 58, 58);
+    if (i === 3) {
+      for (let k = 0; k < 24; k++) fill(ground, x + 29 - k, y + 22 + k, 2 * k + 1, 1); // hora
+      fill(extra, x + 26, y + 22, 7, 5); // sníh na vrcholku
+    } else {
+      fill(ground, x, y + 38, 58, 20);
+      fill(extra, i === 1 ? x : x + 38, i === 1 ? y + 50 : y + 8, i === 1 ? 58 : 12, i === 1 ? 8 : 12);
+    }
+  });
 }
 
 /** Dlaždice Hledá se: šedý obrys postavičky uprostřed, ať je vidět, kam přijde hledaný hráč. */
@@ -6155,10 +6439,11 @@ function renderTemplates() {
     c.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), W, H), 0, 0);
     if (tpl.draw) drawTileHint(c.getContext('2d'));
     if (tpl.figure) drawFigureHint(c.getContext('2d'));
+    if (tpl.collage) drawCollageHint(c.getContext('2d'));
     const label = document.createElement('span');
     label.textContent = tpl.name;
     b.append(c, label);
-    b.addEventListener('click', () => startTemplate(tpl));
+    b.addEventListener('click', () => (tpl.collage ? $('#file-collage').click() : startTemplate(tpl)));
     tiles.push(b);
   }
   $('#templates').replaceChildren(...tiles); // místo prázdných dlaždic z index.html

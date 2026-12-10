@@ -149,6 +149,7 @@
             <button class="template" type="button" data-template="wanted" disabled><span class="template-ph"></span><span>Hledá se</span></button>
             <button class="template" type="button" data-template="warning" disabled><span class="template-ph"></span><span>Pozor</span></button>
             <button class="template" type="button" data-template="signpost" disabled><span class="template-ph"></span><span>Rozcestník</span></button>
+            <button class="template" type="button" data-template="collage" disabled><span class="template-ph"></span><span>Koláž</span></button>
             <button class="template" type="button" data-template="blank" disabled><span class="template-ph"></span><span>Jen nápis</span></button>
             <button class="template" type="button" data-template="draw" disabled><span class="template-ph"></span><span>Kreslení</span></button>
           </div>
@@ -252,6 +253,7 @@
         <p class="source-name" id="source-name"></p>
         <div class="row buttons">
           <button class="btn small" type="button" id="image-btn">Vybrat jiný obrázek</button>
+          <button class="btn small" type="button" id="collage-btn" title="Víc fotek do mřížky, každá na své mapy">Koláž z fotek</button>
           <button class="btn small" type="button" data-skin>Postavička hráče</button>
         </div>
         <div id="crop-controls">
@@ -411,7 +413,8 @@
     </aside>
   </main>
 
-  <input type="file" id="file-image" accept="image/*" hidden>
+  <input type="file" id="file-image" accept="image/*" multiple hidden>
+  <input type="file" id="file-collage" accept="image/*" multiple hidden>
   <input type="file" id="file-project" accept=".json,.mapart.json,application/json" hidden>
 
   <dialog class="picker" id="picker" aria-labelledby="picker-title">
@@ -478,6 +481,34 @@
         <button class="btn primary" id="skin-go" value="ok">Načíst skin</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog class="dialog wide" id="collage-dialog" aria-labelledby="collage-title">
+    <div class="dialog-head">
+      <strong id="collage-title">Koláž z fotek</strong>
+      <button class="icon-btn" type="button" data-close aria-label="Zavřít">✕</button>
+    </div>
+    <div class="dialog-body">
+      <p class="hint">Každá fotka bude na svých mapách a ořízne se na čtverec. Klepni na dvě fotky a prohodí se.</p>
+      <div class="collage-grid" id="collage-grid" role="list" aria-label="Fotky v koláži"></div>
+      <div class="row buttons">
+        <button class="btn small" type="button" id="collage-add">+ Přidat fotky</button>
+      </div>
+      <div class="field">Rozložení
+        <div class="seg wrap" role="group" aria-label="Rozložení" id="collage-layouts"></div>
+      </div>
+      <div class="field" id="collage-size-field">Map na jednu fotku
+        <div class="seg" role="group" aria-label="Map na jednu fotku" id="collage-size">
+          <button type="button" data-k="1" aria-pressed="true">1</button>
+          <button type="button" data-k="2" aria-pressed="false">2 × 2 (ostřejší)</button>
+        </div>
+      </div>
+      <p class="hint" id="collage-info" aria-live="polite"></p>
+    </div>
+    <div class="dialog-actions">
+      <button class="btn" type="button" data-close>Zrušit</button>
+      <button class="btn primary" type="button" id="collage-make">Udělat koláž</button>
+    </div>
   </dialog>
 
   <dialog class="dialog" id="dat-dialog" aria-labelledby="dat-title" aria-describedby="dat-intro">
@@ -608,6 +639,7 @@
         <li class="mouse-only">Obrázek jde přetáhnout i přímo z jiné stránky, třeba z hledání obrázků, nebo vložit jeho zkopírovanou adresu. Když to ta stránka nedovolí, klikni na obrázek pravým tlačítkem, dej <em>Kopírovat obrázek</em> a vlož ho sem.</li>
         <li>Obrázek z internetu s bílým pozadím? Zapni v části Obrázek „Odstranit pozadí“ a vyber si vlastní barvu pozadí, nebo nech průhledné.</li>
         <li>Zmenšená fotka bývá rozmazaná, posuvník <em>Ostrost</em> jí vrátí detaily.</li>
+        <li>Koláž: vyber víc fotek najednou (nebo dlaždici <em>Koláž</em> na začátku, tlačítko <em>Koláž z fotek</em> v části Obrázek) a poskládají se do mřížky, každá fotka na své mapy. V okně vybereš rozložení, jestli má fotka jednu mapu, nebo 2 × 2 (ostřejší), a klepnutím na dvě fotky je prohodíš. Na prázdné místo můžeš dát nápis.</li>
         <li>Postavičku hráče přidáš i do šablony tlačítkem <em>Postavička hráče</em> v části Obrázek: přijde do mezery mezi nápisy a jeho jméno se napíše místo „Jméno“. Šablona <em>Hledá se</em> je na to přímo dělaná.</li>
       </ul>
       <h4 id="help-barvy">Barvy</h4>
