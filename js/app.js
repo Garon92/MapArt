@@ -5219,13 +5219,9 @@ function guideColText(col) {
   return runs.map((r) => `${r.hi === r.lo ? `Y ${Y(r.hi)}` : `Y ${Y(r.lo)} až ${Y(r.hi)}`} ${blockCs(r.name).toLowerCase()}`).join(', ');
 }
 
-function guideShow() {
-  const g = guide, t = g.cur, tx = t % g.TX, tz = Math.floor(t / g.TX);
-  const status = guideStatus(t);
-  const maps = state.columns * state.rows;
-  const mapNo = Math.floor(tz / 8) * state.columns + Math.floor(tx / 8) + 1;
-  $('#guide-pos').textContent = `Dílek ${t + 1} z ${g.n}${maps > 1 ? ` (mapa ${mapNo})` : ''}${status === 'done' ? ' · postavený ✓' : ''}`;
-  // souřadnice dílku ve světě a rozsah výšek
+/** Dílek t: kde ve světě leží, rozsah výšek a kolik čeho (i okraj stavby, který k němu patří). */
+function guideTile(t) {
+  const g = guide, tx = t % g.TX, tz = Math.floor(t / g.TX);
   const x0 = g.corner.x + tx * TILE, z0 = g.corner.z + tz * TILE;
   const x1 = Math.min(x0 + TILE, g.corner.x + g.W) - 1, z1 = Math.min(z0 + TILE, g.corner.z + g.H) - 1;
   let lo = Infinity, hi = -Infinity;
@@ -5241,6 +5237,18 @@ function guideShow() {
       }
     }
   }
+  return { tx, tz, x0, x1, z0, z1, lo, hi, counts };
+}
+/** Pořadí mapy (od 0), ve které dílek leží. */
+const guideMapOf = (t) => Math.floor(Math.floor(t / guide.TX) / (MAP / TILE)) * (guide.W / MAP) + Math.floor((t % guide.TX) / (MAP / TILE));
+
+function guideShow() {
+  const g = guide, t = g.cur, tx = t % g.TX, tz = Math.floor(t / g.TX);
+  const status = guideStatus(t);
+  const maps = state.columns * state.rows;
+  const mapNo = Math.floor(tz / 8) * state.columns + Math.floor(tx / 8) + 1;
+  $('#guide-pos').textContent = `Dílek ${t + 1} z ${g.n}${maps > 1 ? ` (mapa ${mapNo})` : ''}${status === 'done' ? ' · postavený ✓' : ''}`;
+  const { x0, x1, z0, z1, lo, hi, counts } = guideTile(t);
   const Y = (y) => minus(g.base.y + y);
   $('#guide-where').textContent = `X ${minus(x0)} až ${minus(x1)}, Z ${minus(z0)} až ${minus(z1)}`
     + (counts.size ? `, výška Y ${Y(lo)} až ${Y(hi)}.` : '. Celý dílek je průhledný, nic se v něm nestaví.')
@@ -5497,7 +5505,236 @@ $('#guide-legend').addEventListener('click', (e) => {
   guideDraw();
 });
 $('#guide-dialog [data-close]').addEventListener('click', () => $('#guide-dialog').close());
-$('#guide-dialog').addEventListener('close', () => { if ($('#build-dialog').open) $('#guide-open').focus(); });
+$('#guide-dialog').addEventListener('close', () => {
+  printClear();
+  if ($('#build-dialog').open) $('#guide-open').focus();
+});
+
+// ---------- tisk postupu ----------
+// Dílky na papír pro stavbu bez počítače vedle: barva a výška každého bloku, souřadnice u okraje,
+// bloky dílku a políčko na odškrtnutí. Dva dílky na stranu A4, na první straně přehled a seznam bloků.
+// Stránka se tiskne celá, styl pro tisk (třída printing) z ní nechá jen #print-area.
+function printTiles(what = $('#print-dialog input[name="print-what"]:checked')?.value) {
+  const g = guide, m = guideMapOf(g.cur);
+  if (what === 'tile') return g.count[g.cur] ? [g.cur] : [];
+  const out = [];
+  for (let t = 0; t < g.n; t++) {
+    if (g.count[t] && guideMapOf(t) === m && (what === 'all' || guideStatus(t) !== 'done')) out.push(t);
+  }
+  return out;
+}
+const printPageCount = () => Math.ceil(printTiles().length / 2) + ($('#print-overview').checked ? 1 : 0);
+function printPages() {
+  const tiles = printTiles().length, pages = printPageCount();
+  $('#print-pages').textContent = tiles
+    ? `${pages} ${plural(pages, 'strana', 'strany', 'stran')} A4, ${tiles === 1 ? 'jeden dílek' : 'dva dílky na stranu'}. Kolik stran opravdu vytisknout, jde vybrat ještě v okně tisku.`
+    : 'Tady se nic nestaví, není co tisknout.';
+  $('#print-go').disabled = !tiles;
+}
+function openPrint() {
+  const g = guide;
+  if (!g) return;
+  const maps = (g.W / MAP) * (g.H / MAP), m = guideMapOf(g.cur);
+  const where = maps > 1 ? ` mapy ${m + 1}` : '';
+  const all = printTiles('all').length, left = printTiles('left').length;
+  const tile = $('#print-dialog input[value="tile"]');
+  tile.disabled = !g.count[g.cur];
+  $('#print-tile').textContent = `Jen tento dílek (${g.cur + 1})${g.count[g.cur] ? '' : ', nic se v něm nestaví'}`;
+  $('#print-left').textContent = `Jen nepostavené dílky${where} (${left})`;
+  $('#print-all').textContent = `Všechny dílky${where} (${all})`;
+  $('#print-left-row').hidden = left === all || !left;
+  $(`#print-dialog input[value="${left && left < all ? 'left' : 'all'}"]`).checked = true;
+  printPages();
+  $('#print-dialog').showModal();
+}
+$('#guide-print').addEventListener('click', openPrint);
+$('#print-dialog').addEventListener('change', printPages);
+$$('#print-dialog [data-close]').forEach((b) => b.addEventListener('click', () => $('#print-dialog').close()));
+
+function printClear() {
+  $('#print-area').replaceChildren();
+  document.documentElement.classList.remove('printing');
+}
+
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const printSwatch = (name) => {
+  const sw = el('span', name === GLASS ? 'pp-sw glass' : 'pp-sw');
+  const id = BLOCK_ID.get(name);
+  if (name !== GLASS && id !== undefined) sw.style.background = `rgb(${colorOfByte(id * 4 + 1).rgb.join(' ')})`;
+  return sw;
+};
+const sortedCounts = (counts) => [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+
+/** Mřížka dílku: osy se souřadnicemi, políčka s barvou a výškou, šrafovaná pomocná řada. */
+function printGrid(t, seen) {
+  const g = guide, tx = t % g.TX, tz = Math.floor(t / g.TX);
+  const top = tz === 0 ? 1 : 0;
+  const cw = Math.min(TILE, g.W - tx * TILE), rows = Math.min(TILE, g.H - tz * TILE) + top;
+  const stone = colorOfByte(11 * 4 + 1).rgb;
+  const board = el('div', 'pp-board');
+  board.style.setProperty('--cols', cw);
+  board.style.setProperty('--rows', rows);
+  const xs = el('div', 'pp-x'), zs = el('div', 'pp-z'), cells = el('div', 'pp-cells');
+  for (let c = 0; c < cw; c++) xs.append(el('span', '', c % 4 ? '' : minus(g.corner.x + tx * TILE + c)));
+  for (let r = 0; r < rows; r++) {
+    const k = r - top, pz = tz * TILE + k;
+    zs.append(el('span', '', k < 0 || k % 4 === 0 ? minus(g.corner.z + pz) : ''));
+    for (let c = 0; c < cw; c++) {
+      const px = tx * TILE + c;
+      const col = guideCol(px, pz), topBlock = guideTop(col);
+      const b = pz < 0 ? (topBlock ? -1 : 0) : g.bytes[pz * g.W + px];
+      const rgb = b === -1 ? stone : b >= 4 ? colorOfByte(b).rgb : null;
+      const i = el('i');
+      const cls = [];
+      if (c % 4 === 3 || c === cw - 1) cls.push('v4');
+      if (k === -1 || k % 4 === 3 || r === rows - 1) cls.push('h4');
+      if (rgb) {
+        i.style.backgroundColor = `rgb(${rgb.join(' ')})`; // jen barva: šrafování pomocné řady je obrázek pozadí ze stylu
+        if (topBlock) {
+          i.textContent = minus(g.base.y + topBlock[0]);
+          if (rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114 <= 140) cls.push('d');
+          if (needsSupport(topBlock[1]) && col.some(([yy, name]) => name === HELPER && yy === topBlock[0] - 1)) { cls.push('s'); seen.support = true; }
+        }
+      } else cls.push('e');
+      if (b === -1) { cls.push('h'); seen.helper = true; }
+      i.className = cls.join(' ');
+      cells.append(i);
+    }
+  }
+  board.append(el('span', 'pp-corner'), xs, zs, cells);
+  return board;
+}
+
+function printTile(t) {
+  const g = guide, { x0, x1, z0, z1, lo, hi, counts } = guideTile(t);
+  const maps = (g.W / MAP) * (g.H / MAP);
+  const Y = (y) => minus(g.base.y + y);
+  const sec = el('section', 'pp-tile');
+  const head = el('header');
+  head.append(el('strong', '', `Dílek ${t + 1}`), el('span', '', [
+    maps > 1 ? `mapa ${guideMapOf(t) + 1}` : '',
+    `X ${minus(x0)} až ${minus(x1)}`, `Z ${minus(z0)} až ${minus(z1)}`, `Y ${Y(lo)} až ${Y(hi)}`,
+  ].filter(Boolean).join(' · ')), el('span', 'pp-check', guideStatus(t) === 'done' ? '☑ postaveno' : '☐ postaveno'));
+  const seen = {};
+  const body = el('div', 'pp-body');
+  const legend = el('ul', 'pp-legend');
+  for (const [name, k] of sortedCounts(counts)) {
+    const li = el('li');
+    const what = el('span', 'pp-what', blockCs(name));
+    what.append(el('small', '', [name, k >= 64 ? stacks(k) : ''].filter(Boolean).join(' · ')));
+    li.append(printSwatch(name), what, el('b', '', fmtN(k)));
+    legend.append(li);
+  }
+  body.append(printGrid(t, seen), legend);
+  sec.append(head, body);
+  return { sec, seen };
+}
+
+/** Přehled mapy: obrázek se sítí dílků a jejich čísly, postavené zeleně. */
+function printOverviewImage(m, tiles) {
+  const g = guide, mcols = g.W / MAP, mx = m % mcols, my = Math.floor(m / mcols);
+  const K = 8, S = MAP * K, T = TILE * K, per = MAP / TILE;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const x = c.getContext('2d');
+  x.imageSmoothingEnabled = false;
+  x.drawImage(g.img, mx * MAP, my * MAP, MAP, MAP, 0, 0, S, S);
+  x.font = '800 36px Figtree, system-ui, sans-serif';
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.lineJoin = 'round';
+  for (let ty = 0; ty < per; ty++) {
+    for (let tx = 0; tx < per; tx++) {
+      const t = (my * per + ty) * g.TX + mx * per + tx;
+      if (!g.count[t]) continue;
+      const px = tx * T, py = ty * T;
+      if (guideStatus(t) === 'done') { x.fillStyle = 'rgb(40 120 30 / .62)'; x.fillRect(px, py, T, T); }
+      if (!tiles.has(t)) continue;
+      x.lineWidth = 7; x.strokeStyle = 'rgb(0 0 0 / .8)'; x.strokeText(String(t + 1), px + T / 2, py + T / 2 + 2);
+      x.fillStyle = '#fff'; x.fillText(String(t + 1), px + T / 2, py + T / 2 + 2);
+    }
+  }
+  x.fillStyle = 'rgb(0 0 0 / .6)';
+  for (let i = 0; i <= per; i++) {
+    const p = Math.min(S - 3, i * T - 1.5);
+    x.fillRect(p, 0, 3, S);
+    x.fillRect(0, p, S, 3);
+  }
+  const img = el('img', 'pp-map');
+  img.alt = '';
+  img.src = c.toDataURL('image/png');
+  return img;
+}
+
+async function printGuide() {
+  const g = guide;
+  const list = printTiles();
+  if (!g || !list.length) return;
+  const overview = $('#print-overview').checked;
+  const maps = (g.W / MAP) * (g.H / MAP), m = guideMapOf(list[0]);
+  const area = $('#print-area');
+  const parts = [], seen = {};
+  const tiles = list.map((t) => { const r = printTile(t); Object.assign(seen, r.seen); return r.sec; });
+  if (overview) {
+    const cover = el('section', 'pp-cover');
+    const total = new Map();
+    for (const t of list) for (const [name, k] of guideTile(t).counts) total.set(name, (total.get(name) ?? 0) + k);
+    const sum = [...total.values()].reduce((a, b) => a + b, 0);
+    const mx = m % (g.W / MAP), my = Math.floor(m / (g.W / MAP));
+    const ax = g.corner.x + mx * MAP, az = g.corner.z + my * MAP;
+    cover.append(
+      el('h1', '', `Postup stavby: ${projectTitle()}`),
+      el('p', 'pp-sub', [
+        maps > 1 ? `Mapa ${m + 1} z ${maps}` : '',
+        `${list.length} ${plural(list.length, 'dílek', 'dílky', 'dílků')} po 16 × 16 blocích`,
+        `${fmtN(sum)} ${plural(sum, 'blok', 'bloky', 'bloků')}`,
+      ].filter(Boolean).join(' · ')),
+    );
+    const img = printOverviewImage(m, new Set(list));
+    const notes = el('ul', 'pp-notes');
+    for (const t of [
+      `Mapa pokryje X ${minus(ax)} až ${minus(ax + MAP - 1)} a Z ${minus(az)} až ${minus(az + MAP - 1)}. Výšky platí pro místo stavby X ${minus(g.base.x)}, Y ${minus(g.base.y)}, Z ${minus(g.base.z)} zadané v okně Stavba z bloků.`,
+      'Sever je nahoře, stejně jako na mapě. Číslo v políčku je výška Y, ve které má blok ležet. Prázdné políčko zůstane bez bloku.',
+      'Tlustší čáry jsou po 4 blocích, souřadnice X a Z jsou u okraje dílku.',
+      seen.helper ? 'Šrafovaná řada nad prvním řádkem je pomocná: mapa ji nevidí, dává jen odstín prvnímu řádku.' : '',
+      seen.support ? 'Trojúhelníček v rohu políčka: blok padá, nejdřív pod něj polož kamení.' : '',
+      list.length < printTiles('all').length && [...Array(g.n).keys()].some((t) => guideMapOf(t) === m && guideStatus(t) === 'done')
+        ? 'Zelené dílky jsou už postavené, ty se netisknou. Postavený dílek si odškrtni.' : 'Postavený dílek si odškrtni.',
+    ].filter(Boolean)) notes.append(el('li', '', t));
+    const side = el('div', 'pp-side');
+    side.append(notes);
+    const top = el('div', 'pp-top');
+    top.append(img, side);
+    const table = el('table', 'pp-table');
+    const head = el('tr');
+    head.append(el('th', '', 'Blok'), el('th', 'n', 'Kusů'), el('th', 'n', 'Stacků po 64'), el('th', 'n', 'Shulkerů'));
+    table.append(head);
+    for (const [name, k] of sortedCounts(total)) {
+      const tr = el('tr'), what = el('td');
+      what.append(printSwatch(name), blockCs(name), el('small', '', ` ${name}`));
+      tr.append(what, el('td', 'n', fmtN(k)), el('td', 'n', k >= 64 ? stacks(k) : ''), el('td', 'n', shulkersText(k)));
+      table.append(tr);
+    }
+    const foot = el('tr', 'pp-sum');
+    foot.append(el('td', '', 'Celkem'), el('td', 'n', fmtN(sum)), el('td', 'n', sum >= 64 ? stacks(sum) : ''), el('td', 'n', shulkersText(sum)));
+    table.append(foot);
+    cover.append(top, table);
+    parts.push(cover);
+    await img.decode().catch(() => {});
+  }
+  area.replaceChildren(...parts, ...tiles);
+  document.documentElement.classList.add('printing');
+  $('#print-dialog').close();
+  window.print();
+}
+$('#print-go').addEventListener('click', () => {
+  printGuide().catch((err) => { console.error(err); toast('Tisk se nepodařilo připravit.', { error: true }); });
+});
 new ResizeObserver(() => {
   if ($('#guide-dialog').open && guide && guideCellSize() !== Number($('#guide-grid').dataset.cell)) guideDraw();
 }).observe($('#guide-dialog'));

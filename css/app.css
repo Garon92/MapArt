@@ -174,6 +174,58 @@ html { scroll-padding-top: calc(var(--header) + 8px); } /* prvek, na který se s
 .guide-side .hint { margin: 2px 0 6px; }
 .guide-nav { display: flex; flex-wrap: wrap; gap: 6px; }
 .guide-nav #guide-prev, .guide-nav #guide-next { min-width: 44px; font-size: 16px; }
+#guide-print svg { margin-right: 5px; }
+.print-what { margin: 0; padding: 0; border: 0; }
+.print-what .check { margin-top: 8px; }
+.print-what .check:has(input:disabled) { opacity: .55; }
+#print-dialog .hint { margin-top: 12px; }
+#print-area { display: none; }
+
+/* Tisk postupu (printGuide): ze stránky zůstane jen #print-area, barvy políček se tisknou i bez pozadí */
+@media print {
+  @page { size: A4; margin: 10mm; }
+  html.printing, html.printing body { background: #fff !important; }
+  html.printing body > :not(#print-area) { display: none !important; }
+  html.printing #print-area { display: block; color: #111; font: 9pt/1.35 Figtree, system-ui, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #print-area h1 { margin: 0 0 1mm; font-size: 16pt; line-height: 1.2; }
+  .pp-sub { margin: 0 0 4mm; color: #444; }
+  .pp-cover { break-after: page; }
+  .pp-top { display: flex; gap: 6mm; align-items: flex-start; }
+  .pp-map { width: 105mm; height: 105mm; flex: none; image-rendering: pixelated; border: .3mm solid #666; }
+  .pp-notes { margin: 0; padding-left: 4mm; }
+  .pp-notes li { margin-bottom: 1.6mm; }
+  .pp-table { width: 100%; margin-top: 6mm; border-collapse: collapse; }
+  .pp-table th, .pp-table td { padding: 1.1mm 2mm; border-bottom: .2mm solid #ccc; text-align: left; vertical-align: middle; }
+  .pp-table th { font-size: 8pt; color: #444; border-bottom: .35mm solid #333; }
+  .pp-table .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pp-table small { color: #666; }
+  .pp-sum td { font-weight: 700; border-bottom: 0; border-top: .35mm solid #333; }
+  .pp-sw { display: inline-block; width: 3.6mm; height: 3.6mm; margin-right: 1.8mm; border: .2mm solid #555; vertical-align: -.7mm; }
+  .pp-sw.glass { background: repeating-linear-gradient(45deg, #fff 0 .6mm, #bbb .6mm .8mm); }
+  .pp-tile { break-inside: avoid; margin-bottom: 6mm; }
+  .pp-tile header { display: flex; gap: 3mm; align-items: baseline; margin-bottom: 2mm; padding-bottom: 1mm; border-bottom: .35mm solid #333; }
+  .pp-tile header strong { font-size: 12pt; }
+  .pp-check { margin-left: auto; font-size: 10pt; white-space: nowrap; }
+  .pp-body { display: flex; gap: 5mm; align-items: flex-start; }
+  .pp-board { --c: 6.3mm; display: grid; grid-template-columns: 8mm calc(var(--cols) * var(--c) + .45mm); grid-template-rows: 3.6mm calc(var(--rows) * var(--c) + .45mm); flex: none; }
+  .pp-x, .pp-z { display: grid; font-size: 5.6pt; color: #444; white-space: nowrap; }
+  .pp-x { grid-template-columns: repeat(var(--cols), var(--c)); padding-left: .45mm; align-items: end; }
+  .pp-z { grid-template-rows: repeat(var(--rows), var(--c)); padding-top: .45mm; padding-right: .8mm; align-items: center; justify-items: end; }
+  .pp-cells { display: grid; grid-template-columns: repeat(var(--cols), var(--c)); grid-template-rows: repeat(var(--rows), var(--c)); border-top: .45mm solid #222; border-left: .45mm solid #222; }
+  .pp-cells i { position: relative; display: flex; align-items: center; justify-content: center; box-sizing: border-box; border-right: .15mm solid rgb(0 0 0 / .28); border-bottom: .15mm solid rgb(0 0 0 / .28); color: #16180f; font: 650 6.4pt/1 Figtree, system-ui, sans-serif; font-style: normal; font-variant-numeric: tabular-nums; }
+  .pp-cells i.d { color: #fff; }
+  .pp-cells i.v4 { border-right: .45mm solid #222; }
+  .pp-cells i.h4 { border-bottom: .45mm solid #222; }
+  .pp-cells i.e { background: #fff; }
+  .pp-cells i.h { background-image: repeating-linear-gradient(135deg, transparent 0 1.1mm, rgb(255 255 255 / .38) 1.1mm 1.5mm); }
+  .pp-cells i.s::after { content: ''; position: absolute; left: .25mm; bottom: .25mm; border-left: 1.5mm solid currentColor; border-top: 1.5mm solid transparent; }
+  .pp-legend { flex: 1; min-width: 0; margin: 0; padding: 0; list-style: none; }
+  .pp-legend li { display: flex; gap: 1.5mm; align-items: center; padding: .9mm 0; border-bottom: .15mm solid #ddd; }
+  .pp-legend .pp-sw { margin: 0; }
+  .pp-what { flex: 1; min-width: 0; }
+  .pp-what small { display: block; color: #555; font-size: 6.6pt; }
+  .pp-legend b { font-variant-numeric: tabular-nums; }
+}
 #guide-done[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
 .guide-grid { display: block; margin: 0 auto; border-radius: 6px; touch-action: manipulation; }
 .guide-cell { min-height: 1.4em; margin: 6px 0 4px; font-size: 13.5px; text-align: center; }
