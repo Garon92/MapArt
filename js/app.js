@@ -4526,6 +4526,10 @@ async function openImageUrl(url) {
     const name = IMAGE_EXT[ext] ? path : `obrazek-z-webu.${(type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace('+xml', '')}`;
     file = new File([blob], name, { type });
   } catch {
+    if (!navigator.onLine) {
+      toast('Jsi bez internetu, obrázek z adresy teď nejde načíst. Vyber obrázek uložený v zařízení, nebo to zkus, až budeš online.', { error: true });
+      return;
+    }
     toast(TOUCH
       ? 'Obrázek z té stránky nejde načíst, stránka to nedovolí. Ulož si ho (podrž na něm prst) a pak ho tady vyber.'
       : `Obrázek z té stránky nejde načíst, stránka to nedovolí. Klikni na něj pravým tlačítkem, dej Kopírovat obrázek a vlož ho sem (${MAC ? '⌘V' : 'Ctrl+V'}), nebo si ho ulož a vyber.`, { error: true });
@@ -5010,3 +5014,16 @@ async function init() {
 }
 
 init();
+
+// ---------- bez internetu ----------
+// sw.js si pamatuje soubory aplikace: jednou otevřená stránka se příště načte i bez sítě.
+// Rozdělané mapy jsou v prohlížeči a stahování souboru síť nepotřebuje, takže jde dělat všechno
+// kromě obrázku z adresy (a poslat soubor správci jde, až bude internet).
+function registerOffline() {
+  navigator.serviceWorker.register('sw.js').catch(() => {}); // anonymní okno, starý prohlížeč: jen bez offline
+}
+if ('serviceWorker' in navigator && isSecureContext) {
+  if (document.readyState === 'complete') registerOffline();
+  else addEventListener('load', registerOffline, { once: true });
+}
+addEventListener('offline', () => toast('Jsi bez internetu. MapArt funguje dál a soubor jde i stáhnout, jen obrázek z adresy teď nepůjde.'));

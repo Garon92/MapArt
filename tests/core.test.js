@@ -499,6 +499,25 @@ test('stránka přednačítá všechny moduly, které app.js potřebuje', async 
   assert.deepEqual([...preloaded].sort(), [...needed].sort());
 });
 
+test('offline (sw.js) má uložené všechno, co stránka načítá: moduly, vlákno, styly, písma, ikony', async () => {
+  const { readFile, readdir } = await import('node:fs/promises');
+  const root = new URL('../', import.meta.url);
+  const sw = await readFile(new URL('sw.js', root), 'utf8');
+  const core = new Set(JSON.parse(sw.match(/const CORE = (\[[\s\S]*?\]);/)[1].replace(/'/g, '"').replace(/,\s*\]/, ']')));
+  const html = await readFile(new URL('index.html', root), 'utf8');
+  const css = await readFile(new URL('css/app.css', root), 'utf8');
+  const manifest = JSON.parse(await readFile(new URL('manifest.webmanifest', root), 'utf8'));
+  const want = new Set(['./', 'manifest.webmanifest']);
+  for (const f of await readdir(new URL('js/', root))) if (f.endsWith('.js')) want.add(`js/${f}`);
+  for (const m of html.matchAll(/<(?:link|script|img)[^>]+(?:href|src)="((?:css|js|fonts|assets)\/[^"]+)"/g)) want.add(m[1]);
+  for (const m of css.matchAll(/url\('\.\.\/(fonts\/[^']+)'\)/g)) want.add(m[1]);
+  for (const i of manifest.icons) want.add(i.src);
+  const missing = [...want].filter((f) => !core.has(f));
+  assert.deepEqual(missing, [], `sw.js nemá v CORE: ${missing.join(', ')}`);
+  const extra = [...core].filter((f) => !want.has(f));
+  assert.deepEqual(extra, [], `sw.js má v CORE navíc (soubor už stránka nenačítá): ${extra.join(', ')}`);
+});
+
 test('dlaždice šablon v index.html odpovídají šablonám v app.js (jinak by se úvodní stránka po načtení posunula)', async () => {
   const { readFile } = await import('node:fs/promises');
   const root = new URL('../', import.meta.url);
