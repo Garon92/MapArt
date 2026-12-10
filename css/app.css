@@ -321,7 +321,7 @@ input[type='range'] { display: block; width: 100%; margin: 6px 0 0; accent-color
 .dither-tile small { color: var(--muted); font-size: 12px; line-height: 1.3; }
 .dialog.help .dialog-body { max-height: min(70vh, 640px); overflow: auto; padding-bottom: 16px; }
 .dialog.help h3 { margin: 20px 0 6px; font-size: 14px; }
-.dialog.help h3:first-child { margin-top: 4px; }
+.dialog.help .dialog-body > h3:first-child { margin-top: 4px; }
 .help-steps, .help-tips { margin: 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
 .help-steps li, .help-tips li { margin: 3px 0; }
 .dialog.help em { font-style: normal; font-weight: 650; color: var(--ink); }
@@ -331,6 +331,12 @@ input[type='range'] { display: block; width: 100%; margin: 6px 0 0; accent-color
 .keys tr:last-child td { border-bottom: 0; }
 .keys th { padding: 14px 0 4px; border-bottom: 1px solid var(--line-strong); text-align: left; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .keys tbody:first-child th { padding-top: 2px; }
+/* skok na skupinu tipů: nápověda je na telefonu dlouhá na několik obrazovek */
+.help-nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
+.help-nav button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 650; }
+.help-nav button:hover { border-color: var(--accent); }
+.dialog.help :is(h3, h4)[id] { scroll-margin-top: 8px; }
+.dialog.help :is(h3, h4)[id]:focus { outline: none; }
 .dialog.help h4 { margin: 12px 0 3px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 6px; background: var(--surface); color: var(--ink); font: 600 12px/1.5 'Figtree', system-ui, sans-serif; text-align: center; }
 .help-btn { font-weight: 800; font-size: 16px; }

@@ -4931,6 +4931,14 @@ function openHelp() {
   $('#help-dialog').showModal();
 }
 $('#help-btn').addEventListener('click', openHelp);
+// skok na skupinu tipů; fokus jde na nadpis, aby Tab pokračoval od něj a čtečka ho přečetla
+$$('[data-jump]').forEach((b) => b.addEventListener('click', () => {
+  const h = document.getElementById(b.dataset.jump);
+  if (!h) return;
+  h.tabIndex = -1;
+  h.focus({ preventScroll: true });
+  h.scrollIntoView({ block: 'start', behavior: smooth() });
+}));
 $('#help-dialog [data-close]').addEventListener('click', () => $('#help-dialog').close());
 // klik na ztmavené pozadí dialog zavře (jen když tam i začal, ne po označování textu)
 $$('dialog.dialog').forEach((d) => {

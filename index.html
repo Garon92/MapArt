@@ -463,7 +463,16 @@
         <li>Stáhni soubor <code>.mapart.json</code> a pošli ho správci serveru. Ten ti mapy dá do hry.</li>
       </ol>
       <h3>Tipy</h3>
-      <h4>Obrázek</h4>
+      <div class="help-nav" role="group" aria-label="Přejít na tipy">
+        <button type="button" data-jump="help-obrazek">Obrázek</button>
+        <button type="button" data-jump="help-barvy">Barvy</button>
+        <button type="button" data-jump="help-kresleni">Kreslení</button>
+        <button type="button" data-jump="help-napisy">Nápisy</button>
+        <button type="button" data-jump="help-hotove">Hotové mapy</button>
+        <button type="button" data-jump="help-stavba">Stavba</button>
+        <button type="button" class="mouse-inline" data-jump="help-klavesy">Klávesy</button>
+      </div>
+      <h4 id="help-obrazek">Obrázek</h4>
       <ul class="help-tips">
         <li class="touch-only">Obrázek v náhledu posuneš tažením prstem a přiblížíš sevřením dvou prstů.</li>
         <li class="touch-only">Když náhled při ladění dole v panelu odjede nahoru, ukáže se malý v rohu. Klepnutím na něj se vrátíš k velkému, tažením ho přesuneš do jiného rohu. Když by zakrýval tlačítko, sám na chvíli uhne do jiného rohu. Při psaní se drží nad klávesnicí.</li>
@@ -471,25 +480,32 @@
         <li class="mouse-only">Obrázek jde přetáhnout i přímo z jiné stránky, třeba z hledání obrázků, nebo vložit jeho zkopírovanou adresu. Když to ta stránka nedovolí, klikni na obrázek pravým tlačítkem, dej <em>Kopírovat obrázek</em> a vlož ho sem.</li>
         <li>Obrázek z internetu s bílým pozadím? Zapni v části Obrázek „Odstranit pozadí“ a vyber si vlastní barvu pozadí, nebo nech průhledné.</li>
         <li>Zmenšená fotka bývá rozmazaná, posuvník <em>Ostrost</em> jí vrátí detaily.</li>
+        <li>Postavičku hráče přidáš i do šablony tlačítkem <em>Postavička hráče</em> v části Obrázek: přijde do mezery mezi nápisy a jeho jméno se napíše místo „Jméno“. Šablona <em>Hledá se</em> je na to přímo dělaná.</li>
       </ul>
-      <h4>Barvy</h4>
+      <h4 id="help-barvy">Barvy</h4>
       <ul class="help-tips">
         <li>Mdlou fotku doladí tlačítko <em>Automaticky</em> v části Barvy. Jak moc se mapa liší od předlohy, ukáže náhled <em>Porovnat</em>.</li>
         <li>Rozptyl barev pomáhá fotkám. Kresbám, pixel artu a nápisům spíš škodí. Kresbu nebo logo aplikace pozná a rozptyl jim vypne sama.</li>
         <li>Který rozptyl vybrat, ukáže tlačítko <em>Porovnat</em>: stejný kousek obrázku se všemi druhy vedle sebe.</li>
-        <li>Jednotlivé body opravíš <em>tužkou</em> nad náhledem, barvu z mapy vezmeš <em>kapátkem</em>. Klepni podruhé na <em>Obdélník</em> nebo <em>Kruh</em> a budou plné, ikona se vybarví.</li>
-        <li>Hotové obrázky (srdce, dort, dárek, zvířátka, stromeček…) dáš do mapy nástrojem <em>Nálepka</em>: vyber obrázek a klepni do mapy. Tlačítky − a + ho zvětšíš, se zapnutým <em>Zrcadlem</em> se objeví i převrácený na druhé straně.</li>
         <li>Barva, která v obrázku nesedí? Najdi ji v části <em>Použité barvy</em> (tlačítko <em>Najít v obrázku</em> ji najde kliknutím přímo do obrázku) a po kliknutí ji vyřaď (obrázek si najde nejbližší jinou), nebo ji nahraď barvou, kterou vybereš, třeba modrou oblohu za tyrkysovou.</li>
       </ul>
-      <h4>Nápisy</h4>
+      <h4 id="help-kresleni">Kreslení</h4>
+      <ul class="help-tips">
+        <li>Jednotlivé body opravíš <em>tužkou</em> nad náhledem, barvu z mapy vezmeš <em>kapátkem</em>. Rychlé barvy vedle tlačítka <em>Barva</em> přepneš jedním klepnutím.</li>
+        <li>Klepni podruhé na <em>Obdélník</em> nebo <em>Kruh</em> a budou plné, ikona se vybarví. Dalším klepnutím zase jen obrys.</li>
+        <li>Hotové obrázky (srdce, dort, dárek, zvířátka, stromeček…) dáš do mapy nástrojem <em>Nálepka</em>: vyber obrázek a klepni do mapy. Tlačítky − a + ho zvětšíš.</li>
+        <li>Na pixel art zapni <em>Mřížku</em>: štětec pak kreslí velké body přesně vedle sebe. <em>Zrcadlo</em> nakreslí totéž souměrně i na druhé straně (nebo do všech čtyř čtvrtin), i tvary a nálepky.</li>
+        <li>Kreslení leží nad obrázkem, guma vrací body z obrázku. Všechno nakreslené smaže <em>Smazat kreslení</em> pod náhledem.</li>
+      </ul>
+      <h4 id="help-napisy">Nápisy</h4>
       <ul class="help-tips">
         <li>Nápis přes fotku je čitelnější s obrysem nebo s podkladem.</li>
-        <li>Do nápisu jdou vložit symboly ♥ ★ ☺ ♫ ✓ → tlačítky nad textem, pod tlačítkem <em>⋯</em> jsou další: kytka, slunce, dort, dárek, vločka, stromeček, diamant, meč, krumpáč, domek, dopis, výstraha a křížek. Pixelové písmo umí i emoji z mobilu, ❤️ nakreslí jako ♥, ⭐ jako ★ a 💎 jako diamant.</li>
+        <li>Do nápisu jdou vložit symboly ♥ ★ ☺ ♫ ✓ → tlačítky nad textem, pod tlačítkem <em>⋯</em> jsou další: kytka, slunce, dort, dárek, vločka, stromeček, vajíčko, zajíček, diamant, meč, krumpáč, domek, dopis, výstraha, křížek a šipky. Pixelové písmo umí i emoji z mobilu, ❤️ nakreslí jako ♥, ⭐ jako ★ a 💎 jako diamant.</li>
         <li>Další nápis se stejným písmem a barvami přidá tlačítko <em>Kopie</em>.</li>
         <li>Duhový nápis: v barvě písmen vyber nahoře <em>Duha</em>, každé písmeno pak bude mít jinou barvu. Pod ní jsou přechody shora dolů (Oheň, Zlato, Led…) a <em>Vlastní přechod</em> ze dvou barev podle tebe, stejné jdou dát i do pozadí. Na světlém pozadí nápisu pomůže obrys.</li>
         <li class="mouse-only">V nabídce barev stačí najet myší na políčko (nebo přejít šipkami) a náhled barvu hned ukáže. Změní se až kliknutím, jinak zůstane původní.</li>
       </ul>
-      <h4>Hotové mapy</h4>
+      <h4 id="help-hotove">Hotové mapy</h4>
       <ul class="help-tips">
         <li>Stažený soubor jde kdykoli znovu otevřít a upravit přes <em>Otevřít soubor</em>.</li>
         <li>Rozdělané mapy se samy ukládají v prohlížeči, najdeš je na úvodní stránce (tlačítko <em>Nový</em>). Prohlížeč je ale může smazat, třeba při mazání historie, takže mapu, na které ti záleží, si stáhni.</li>
@@ -498,13 +514,13 @@
         <li>Mapy pověs do rámečků podle popisku, u každé je řádek a sloupec. V tmavém místě mapy ztmavnou, zářící rámeček je ukáže vždy naplno.</li>
         <li>V pohledu <em>Na zdi</em> jde vybrat zeď (kamenné cihly, cihly, prkna, křemen), ať vidíš, jak mapy sednou na tu tvoji. Obrázek <em>Na zdi</em> v části Stáhnout ji ukáže i těm, komu ho pošleš.</li>
       </ul>
-      <h4>Stavba v survivalu</h4>
+      <h4 id="help-stavba">Stavba v survivalu</h4>
       <ul class="help-tips">
         <li>Na stavbu z bloků přepni v části Barvy paletu na <em>Tři odstíny</em> (schody) nebo <em>Jeden odstín</em> (naplocho). Nejtmavší odstín z bloků postavit nejde.</li>
         <li>Kolik bloků budeš potřebovat, ukáže v části <em>Použité barvy</em> přepínač <em>Bloky na stavbu</em>, ve stacích a shulkerech. U víc map vybereš i jednu mapu, náhled ji orámuje. <em>Kopírovat seznam</em> ho dá do schránky, třeba do zprávy kamarádovi, který pomáhá stavět.</li>
       </ul>
       <div class="help-keys">
-      <h3>Klávesové zkratky</h3>
+      <h3 id="help-klavesy">Klávesové zkratky</h3>
       <table class="keys">
         <tbody>
           <tr><th colspan="2" scope="colgroup">Všude</th></tr>
