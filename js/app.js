@@ -1,5 +1,5 @@
 // MapArt: obrázek na mapy do Minecraftu. Všechno běží v prohlížeči, obrázek nikam neodchází.
-import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, RGBA32, colorOfByte, blockChoices, BLOCK_NAMES } from './palette.js';
+import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, RGBA32, colorOfByte, blockChoices, BLOCK_NAMES, BLOCK_SETS, setAllows, setOffBytes } from './palette.js';
 import { MAP, DITHERS, quantize, adjust, sharpen, cutBackground, nearestByte, gradientStops, bytesToRgba, paintText, colorCounts, topColorShare, splitTiles } from './convert.js';
 import { FIRST_ID, mapDat, zipStored, giveCommand } from './mapdat.js';
 import { buildPlan, structureNbt, gzip, mapCorner, needsSupport, solidInstead, HELPER, GLASS } from './structure.js';
@@ -66,7 +66,7 @@ function defaults() {
     fit: 'cover', zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, pixelArt: false,
     cutout: false, cutoutTol: 30,
     brightness: 0, contrast: 0, saturation: 0, sharpen: 0,
-    mode: 'all', dither: 'floyd', strength: 85, exclude: [],
+    mode: 'all', blockset: 'all', dither: 'floyd', strength: 85, exclude: [],
     recolor: [],   // nahrazené barvy obrázku: [[z, na], …], na = -1 průhledná
     texts: [],
     paint: [],     // ruční úpravy bodů: běhy [y, x, délka, barva, …], barva 1 = průhledná
@@ -187,6 +187,7 @@ function sanitize(raw) {
     contrast: int(raw.contrast, -100, 100, 0),
     saturation: int(raw.saturation, -100, 100, 0),
     mode: oneOf(raw.mode, Object.keys(PALETTE_MODES), 'all'),
+    blockset: oneOf(raw.blockset, Object.keys(BLOCK_SETS), 'all'),
     dither: oneOf(raw.dither, DITHERS, 'floyd'),
     strength: int(raw.strength, 0, 100, 85),
     exclude: Array.isArray(raw.exclude) ? [...new Set(raw.exclude.filter((b) => paletteByte(b, -1) >= 0))].slice(0, 244) : [],
@@ -717,6 +718,8 @@ function compose() {
       }
     }
   }
+  const sm = setMap(state); // sada bloků: nic, co vynechává, nezůstane ani v pozadí, nápisech a úpravách
+  if (sm) for (let i = 0; i < bytes.length; i++) bytes[i] = sm[bytes[i]];
   result = { W, H, bytes, rgba: bytesToRgba(bytes), orig: base.orig, boxes: base.boxes, exts: base.exts ?? [], counts: colorCounts(bytes) };
   syncCutoutHint();
   syncFit();
@@ -727,7 +730,25 @@ function compose() {
   if (!job && base.key === baseKey()) waiters.splice(0).forEach((resolve) => resolve());
 }
 
-const quantizeOpts = (st) => ({ mode: st.mode, dither: st.dither, strength: st.strength / 100, exclude: st.exclude });
+const quantizeOpts = (st) => ({ mode: st.mode, dither: st.dither, strength: st.strength / 100, exclude: st.blockset === 'all' ? st.exclude : [...st.exclude, ...setOffBytes(st.blockset)] });
+
+const setMaps = new Map();
+/** Bajt -> bajt bez barev, které vynechává sada bloků (null = sada nic nevynechává). Pro pozadí, nápisy, ruční úpravy… */
+function setMap(st) {
+  if (st.blockset === 'all') return null;
+  const key = `${st.mode}|${st.blockset}`;
+  let m = setMaps.get(key);
+  if (!m) {
+    const off = setOffBytes(st.blockset);
+    m = new Uint8Array(256);
+    for (let b = 0; b < 256; b++) {
+      const c = colorOfByte(b);
+      m[b] = !c || setAllows(st.blockset, c.id) ? b : nearestByte(st.mode, ...c.rgb, off);
+    }
+    setMaps.set(key, m);
+  }
+  return m;
+}
 
 /**
  * Obrázek do pracovního plátna, smíchání s pozadím a úpravy barev (potřebuje plátno).
@@ -1618,12 +1639,13 @@ function drawStroke() {
   dirty = null;
   const { W, H, bytes, rgba } = result;
   const u32 = new Uint32Array(rgba.buffer, rgba.byteOffset, W * H);
-  const mm = modeMap();
+  const mm = modeMap(), sm = setMap(state);
   for (let y = y0; y < y1; y++) {
     for (let x = x0; x < x1; x++) {
       const v = paintLayer[y * LAYER + x];
       const i = y * W + x;
-      const b = v ? (v === 1 ? 0 : mm[v]) : base.bytes[i];
+      let b = v ? (v === 1 ? 0 : mm[v]) : base.bytes[i];
+      if (sm) b = sm[b];
       bytes[i] = b;
       u32[i] = RGBA32[b];
     }
@@ -2925,6 +2947,16 @@ function syncPanel() {
   $('#sharpen').value = state.sharpen;
   setOutput('sharpen', `${state.sharpen} %`);
   $('#mode').value = state.mode;
+  $('#blockset').value = state.blockset;
+  // počty barev v nabídce palety podle sady bloků
+  const kept = BASE_COLORS.filter(([id]) => setAllows(state.blockset, id)).length;
+  for (const o of $('#mode').options) o.textContent = PALETTE_MODES[o.value].label.replace(/\(\d+\)$/, `(${kept * PALETTE_MODES[o.value].shades.length})`);
+  const setHint = {
+    common: 'Mapa vynechá barvy, které jdou postavit jen z bloků z devíti drahých surovin: železo, surové železo, zlato, diamant, smaragd, lapis a redstone.',
+    wool: 'Mapa použije jen 16 barev vlny. Postavíš ji z vlny nebo z koberců (ze 2 vln jsou 3 koberce, vybereš je v seznamu Bloky na stavbu).',
+  }[state.blockset];
+  $('#blockset-hint').hidden = !setHint;
+  $('#blockset-hint').textContent = setHint ? `${setHint} Hodí se, když mapu budeš stavět, na dárek od správce to potřeba není.` : '';
   $('#dither').value = state.dither;
   $('#strength-field').hidden = state.dither === 'none';
   $('#bg-none').setAttribute('aria-pressed', String(state.background < 0));
@@ -3110,6 +3142,7 @@ for (const id of Object.keys(SLIDER_DEFAULTS)) {
   input.title = 'Dvojklik vrátí výchozí hodnotu';
 }
 $('#mode').addEventListener('change', (e) => { state.mode = e.target.value; syncPanel(); requestRender(); changed(); });
+$('#blockset').addEventListener('change', (e) => { state.blockset = e.target.value; syncPanel(); requestRender(); changed(); });
 $('#dither').addEventListener('change', (e) => {
   state.dither = e.target.value;
   $('#strength-field').hidden = state.dither === 'none';
@@ -3883,6 +3916,7 @@ function pickColor(title, current, onPick, { transparent = false, rainbow = fals
     grid.append(o);
   }
   for (const [id] of BASE_COLORS) {
+    if (!setAllows(state.blockset, id)) continue; // sada bloků tuhle barvu vynechává
     for (const sh of shades) {
       const c = colorOfByte(id * 4 + sh);
       const b = document.createElement('button');
@@ -4021,13 +4055,15 @@ const blockPick = (() => {
   let v = null;
   try { v = JSON.parse(localStorage.getItem(PICK_KEY)); } catch { /* soukromé okno */ }
   const out = new Map();
-  if (v && typeof v === 'object') for (const [id, b] of Object.entries(v)) if (blockChoices(Number(id)).slice(1).includes(b)) out.set(Number(id), b);
+  if (v && typeof v === 'object') for (const [id, b] of Object.entries(v)) if (blockChoices(Number(id)).includes(b)) out.set(Number(id), b);
   return out;
 })();
-const blockOf = (id) => blockPick.get(id) ?? blockChoices(id)[0];
+// výchozí blok barvy; u sady Jen vlna a koberce se bílá staví z vlny, ne ze sněhu
+const defaultBlock = (id) => (state.blockset === 'wool' && id === 8 ? 'white_wool' : blockChoices(id)[0]);
+const blockOf = (id) => blockPick.get(id) ?? defaultBlock(id);
 const blockCs = (name) => BLOCK_NAMES[name] ?? name;
 function setBlock(id, name) {
-  if (name === blockChoices(id)[0]) blockPick.delete(id);
+  if (name === defaultBlock(id)) blockPick.delete(id);
   else blockPick.set(id, name);
   try { localStorage.setItem(PICK_KEY, JSON.stringify(Object.fromEntries(blockPick))); } catch { /* jen teď */ }
 }
@@ -5694,6 +5730,7 @@ $('#theme-toggle').addEventListener('click', () => {
 // ---------- start ----------
 function fillSelects() {
   $('#mode').replaceChildren(...Object.entries(PALETTE_MODES).map(([k, v]) => new Option(v.label, k)));
+  $('#blockset').replaceChildren(...Object.entries(BLOCK_SETS).map(([k, v]) => new Option(v.label, k)));
   $('#item-color').replaceChildren(...Object.keys(TEXT_COLORS).map((k) => new Option(TEXT_COLOR_NAMES[k], k)));
 }
 

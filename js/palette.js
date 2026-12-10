@@ -132,6 +132,19 @@ const MORE_BLOCKS = {
   61: ['verdant_froglight'],
 };
 
+/**
+ * Sady bloků pro stavbu v survivalu: které barvy (id) mapa vynechá.
+ * Drahé jsou barvy, které jdou postavit jen z bloků z devíti drahých surovin (nebo z mořského chrámu).
+ */
+export const BLOCK_SETS = {
+  all: { label: 'Všechny bloky', off: [] },
+  common: { label: 'Bez drahých bloků (o 7 barev méně)', off: [4, 6, 30, 31, 32, 33, 60] },
+  wool: { label: 'Jen vlna a koberce (16 barev)', off: BASE_COLORS.map(([id]) => id).filter((id) => id !== 8 && (id < 15 || id > 29)) },
+};
+export const setAllows = (set, id) => !(BLOCK_SETS[set]?.off ?? []).includes(id);
+/** Bajty (všechny odstíny) barev, které sada vynechá. */
+export const setOffBytes = (set) => (BLOCK_SETS[set]?.off ?? []).flatMap((id) => [id * 4, id * 4 + 1, id * 4 + 2, id * 4 + 3]);
+
 /** Bloky, ze kterých jde barvu postavit, výchozí první. */
 export const blockChoices = (id) => [BLOCK_OF.get(id), ...(MORE_BLOCKS[id] ?? [])];
 

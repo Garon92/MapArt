@@ -296,6 +296,10 @@
         <label class="field">Paleta
           <select id="mode"></select>
         </label>
+        <label class="field">Bloky
+          <select id="blockset"></select>
+        </label>
+        <p class="hint" id="blockset-hint" hidden></p>
         <div class="field">
           <div class="field-head"><label for="dither">Rozptyl barev</label><button class="link-btn" type="button" id="dither-compare" title="Všechny druhy rozptylu vedle sebe na kousku tvého obrázku">Porovnat</button></div>
           <select id="dither">
@@ -596,6 +600,7 @@
       <h4 id="help-stavba">Stavba v survivalu</h4>
       <ul class="help-tips">
         <li>Na stavbu z bloků přepni v části Barvy paletu na <em>Tři odstíny</em> (schody) nebo <em>Jeden odstín</em> (naplocho). Nejtmavší odstín z bloků postavit nejde.</li>
+        <li>Volba <em>Bloky</em> pod paletou: <em>Bez drahých bloků</em> vynechá barvy, které jdou postavit jen z bloků z devíti drahých surovin (železo, zlato, diamant, smaragd, lapis, redstone), <em>Jen vlna a koberce</em> nechá jen 16 barev vlny. Platí pro celou mapu, i pro pozadí, ohraničení a nápisy.</li>
         <li>Kolik bloků budeš potřebovat, ukáže v části <em>Použité barvy</em> přepínač <em>Bloky na stavbu</em>, ve stacích a shulkerech. U víc map vybereš i jednu mapu, náhled ji orámuje. <em>Kopírovat seznam</em> ho dá do schránky, třeba do zprávy kamarádovi, který pomáhá stavět.</li>
         <li><em>Soubor stavby</em> (v části Stáhnout nebo u seznamu bloků) je celá stavba pro mod Litematica nebo pro příkaz <code>/place</code>. Výšky schodů, vodu i řadu bloků nad mapou spočítá sám, mapa ze stavby vyjde stejně jako náhled.</li>
         <li>Bloky se značkou ⇄ jdou v seznamu vyměnit: po kliknutí nabídne jiné bloky se stejnou barvou na mapě, třeba březová prkna místo písku nebo koberce místo vlny. Volba platí pro všechny mapy v tomhle prohlížeči a projeví se v seznamu, v kopírovaném textu i v souboru stavby. Každý nabízený blok je vyzkoušený na mapě ve hře.</li>
