@@ -4903,13 +4903,15 @@ function syncSkinDialog() {
   $$('[data-part]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.part === skinChoice.part)));
 }
 
-$$('[data-skin]').forEach((b) => b.addEventListener('click', () => {
+function openSkin() {
+  if (document.querySelector('dialog[open]')) return;
   $('#skin-error').hidden = true;
   syncSkinDialog();
   $('#skin-dialog').showModal();
   $('#skin-name').focus();
   $('#skin-name').select();
-}));
+}
+$$('[data-skin]').forEach((b) => b.addEventListener('click', openSkin));
 $$('[data-edition]').forEach((b) => b.addEventListener('click', () => { skinChoice.edition = b.dataset.edition; syncSkinDialog(); }));
 $$('[data-part]').forEach((b) => b.addEventListener('click', () => { skinChoice.part = b.dataset.part; syncSkinDialog(); }));
 $('#skin-name').addEventListener('input', (e) => {
@@ -5025,8 +5027,9 @@ async function useSkin(rawName, bedrock, part, label) {
 }
 
 /**
- * Postavička a nápisy pod sebou, ať se nepřekrývají: postavička nahoře co největší
- * v celých násobcích bodů skinu, nápisy pod ní v původním pořadí. Celek je na mapě uprostřed.
+ * Postavička a nápisy pod sebou, ať se nepřekrývají: postavička co největší v celých násobcích bodů
+ * skinu, nápisy v původním pořadí. Postavička jde tam, kde byla mezi nápisy největší mezera (u Hledá se
+ * mezi nadpis a jméno, u Přání nad jméno), bez nápisů nebo s nápisem uprostřed nahoru. Celek je uprostřed.
  */
 function stackFigure(st, fw, fh) {
   const W = st.columns * MAP, H = st.rows * MAP;
@@ -5046,22 +5049,29 @@ function stackFigure(st, fw, fh) {
   const k = Math.floor(Math.min((bottom - top - textH) / fh, (W - 2 * (st.borderWidth + m)) / fw));
   const c = Math.min(W / fw, H / fh);
   if (k < 1 || k / c < 0.05) return false;
+  let split = 0, most = -Infinity; // kolik nápisů bude nad postavičkou
+  for (let i = 0; i <= items.length; i++) {
+    const space = (i < items.length ? items[i].box.y0 : bottom) - (i ? items[i - 1].box.y1 : top);
+    if (space > most) { most = space; split = i; }
+  }
   let y = top + Math.floor((bottom - top - k * fh - textH) / 2);
+  const place = (it) => {
+    const cy = Math.round(it.t.y * H);
+    it.t.y = (y + it.padTop - (it.box.y0 - cy)) / H;
+    y += it.h + gap;
+  };
+  items.slice(0, split).forEach(place);
   st.zoom = k / c;
   st.offsetX = 0;
   st.offsetY = (y + (k * fh) / 2 - H / 2) / H;
   y += k * fh + gap;
-  for (const it of items) {
-    const cy = Math.round(it.t.y * H);
-    it.t.y = (y + it.padTop - (it.box.y0 - cy)) / H;
-    y += it.h + gap;
-  }
+  items.slice(split).forEach(place);
   return true;
 }
 
 // ---------- šablony ----------
 // Barvy jsou bajty mapy (id × 4 + odstín, viz js/palette.js).
-const C = { snow: 34, black: 118, sand: 10, quartz: 58, pink: 82, red: 114, gold: 122, leaves: 28, brown: 106, blue: 102, sky: 70, purple: 98, oak: 54, yellow: 74, diamond: 126, night: 100 };
+const C = { snow: 34, black: 118, sand: 10, parchment: 9, quartz: 58, pink: 82, red: 114, gold: 122, leaves: 28, brown: 106, blue: 102, sky: 70, purple: 98, oak: 54, yellow: 74, diamond: 126, night: 100 };
 const T = (text, y, size, color, more = {}) => ({ text, y, size, color, effect: 'none', ...more });
 // PF (pour féliciter) na příští rok, v listopadu a prosinci už na ten nový
 const pfYear = () => { const d = new Date(); return d.getFullYear() + (d.getMonth() >= 10 ? 1 : 0); };
@@ -5109,6 +5119,14 @@ const TEMPLATES = [
     }),
   },
   {
+    id: 'invite', name: 'Pozvánka', focus: 2,
+    make: () => ({
+      background: C.purple, borderWidth: 3, borderColor: C.gold,
+      texts: [T('🎁 🎂 🎁', 0.14, 2, C.red, { fill: 'rainbow' }), T('POZVÁNKA', 0.35, 2, C.gold, { fill: 'gradient', color2: 150, effect: 'shadow', effectColor: C.black }),
+        T('na oslavu', 0.52, 1, C.snow), T('Kde: na základně', 0.7, 1, C.snow), T('Kdy: v sobotu', 0.82, 1, C.snow)],
+    }),
+  },
+  {
     id: 'diploma', name: 'Diplom',
     make: () => ({
       background: C.sand, borderWidth: 2, borderColor: C.brown,
@@ -5138,10 +5156,26 @@ const TEMPLATES = [
     }),
   },
   {
+    // figure = uprostřed je místo pro postavičku hráče ze skinu (dlaždice ji naznačí, hláška nabídne)
+    id: 'wanted', name: 'Hledá se', figure: true,
+    make: () => ({
+      background: C.parchment, borderWidth: 3, borderColor: C.brown,
+      texts: [T('HLEDÁ SE', 0.14, 2, C.red), T('Jméno', 0.72, 2, C.black), T('Odměna: 5 diamantů', 0.87, 1, C.brown)],
+    }),
+  },
+  {
     id: 'warning', name: 'Pozor', focus: 1,
     make: () => ({
       background: C.yellow, borderWidth: 4, borderColor: C.black,
       texts: [T('POZOR!', 0.28, 3, C.black), T('Soukromý\npozemek', 0.68, 2, C.black)],
+    }),
+  },
+  {
+    id: 'signpost', name: 'Rozcestník', focus: 0,
+    make: () => ({
+      background: C.brown, borderWidth: 3, borderColor: C.oak,
+      texts: [T('← Vesnice', 0.24, 2, C.snow, { effect: 'shadow', effectColor: C.black }), T('↑ Důl', 0.5, 2, C.gold, { effect: 'shadow', effectColor: C.black }),
+        T('Farma →', 0.76, 2, C.snow, { effect: 'shadow', effectColor: C.black })],
     }),
   },
   {
@@ -5167,6 +5201,14 @@ function drawTileHint(ctx) {
   for (let i = cell; i < 128; i += cell) { ctx.fillRect(i, 0, 1, 128); ctx.fillRect(0, i, 128, 1); }
 }
 
+/** Dlaždice Hledá se: šedý obrys postavičky uprostřed, ať je vidět, kam přijde hledaný hráč. */
+function drawFigureHint(ctx) {
+  ctx.fillStyle = 'rgb(0 0 0 / .3)';
+  ctx.fillRect(56, 34, 16, 16); // hlava
+  ctx.fillRect(56, 51, 16, 26); // tělo
+  ctx.fillRect(47, 51, 8, 24); ctx.fillRect(73, 51, 8, 24); // ruce
+}
+
 const templateState = (tpl) => sanitize({ ...defaults(), ...tpl.make() });
 
 let templatesDrawn = false;
@@ -5185,6 +5227,7 @@ function renderTemplates() {
     c.width = W; c.height = H;
     c.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), W, H), 0, 0);
     if (tpl.draw) drawTileHint(c.getContext('2d'));
+    if (tpl.figure) drawFigureHint(c.getContext('2d'));
     const label = document.createElement('span');
     label.textContent = tpl.name;
     b.append(c, label);
@@ -5217,7 +5260,9 @@ function startTemplate(tpl) {
     toast(`Kresli ${TOUCH ? 'prstem' : 'myší'} po velkých bodech. Barvu vybereš tlačítkem Barva, menší body tlačítkem −. Hotové obrázky (srdce, zvířátka…) dá do mapy nástroj Nálepka.`, undoAction(prev));
     return;
   }
-  toast(TOUCH
+  if (tpl.figure) {
+    toast(`Šablona ${tpl.name}: doprostřed přidej postavičku hledaného hráče (jméno se napíše samo), nebo fotku v části Obrázek.`, { action: { label: 'Postavička hráče', run: openSkin } });
+  } else toast(TOUCH
     ? `Šablona ${tpl.name}: vybraný nápis přepíšeš tlačítkem Přepsat pod ním, obrázek přidáš v části Obrázek.`
     : `Šablona ${tpl.name}: texty přepíšeš v části Nápisy, obrázek přidáš v části Obrázek.`, undoAction(prev));
   if (selected >= 0 && matchMedia('(min-width: 901px)').matches) {
