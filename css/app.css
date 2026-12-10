@@ -154,6 +154,7 @@ html { scroll-padding-top: calc(var(--header) + 8px); } /* prvek, na který se s
 }
 .tool-seg button { display: inline-flex; align-items: center; gap: 6px; }
 .tool-seg svg { flex: none; }
+.tool-seg .filled svg :is(rect, circle) { fill: currentColor; } /* plný obdélník a kruh */
 .paint-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .quick-colors { display: inline-flex; gap: 4px; }
 .quick-color { width: 26px; height: 26px; padding: 0; border: 1px solid rgb(0 0 0 / .3); border-radius: 7px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); }

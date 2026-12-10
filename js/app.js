@@ -92,12 +92,14 @@ let mirror = 0; // zrcadlo při kreslení: 0 vypnuté, 1 zleva doprava, 2 shora 
 const MIRROR_NAMES = ['vypnuté', 'zleva doprava', 'shora dolů', 'do čtyř'];
 const SHAPE_TOOLS = ['line', 'rect', 'ellipse'];
 const SHAPE_NAMES = { line: 'Čára', rect: 'Obdélník', ellipse: 'Kruh' };
+const FILLED_NAMES = { rect: 'Plný obdélník', ellipse: 'Plný kruh' };
+let shapeFilled = false; // obdélník a kruh rovnou vybarvené (přepíná druhé klepnutí na nástroj)
 const MIRROR_TOOLS = ['pencil', 'eraser', 'fill', ...SHAPE_TOOLS, 'sticker'];
 const BRUSH_TOOLS = ['pencil', 'eraser', ...SHAPE_TOOLS]; // kreslí štětcem: velikost a mřížka
 const COLOR_TOOLS = ['pencil', 'fill', ...SHAPE_TOOLS];   // kreslí barvou tužky
 const BRUSH_KEY = 'mapart-brush';
-try { const b = JSON.parse(localStorage.getItem(BRUSH_KEY) || 'null'); if (b) { brush = Math.min(16, Math.max(1, b.size | 0)); gridSnap = Boolean(b.grid); } } catch { /* soukromé okno */ }
-const saveBrush = () => { try { localStorage.setItem(BRUSH_KEY, JSON.stringify({ size: brush, grid: gridSnap })); } catch { /* jen se nezapamatuje */ } };
+try { const b = JSON.parse(localStorage.getItem(BRUSH_KEY) || 'null'); if (b) { brush = Math.min(16, Math.max(1, b.size | 0)); gridSnap = Boolean(b.grid); shapeFilled = Boolean(b.filled); } } catch { /* soukromé okno */ }
+const saveBrush = () => { try { localStorage.setItem(BRUSH_KEY, JSON.stringify({ size: brush, grid: gridSnap, filled: shapeFilled })); } catch { /* jen se nezapamatuje */ } };
 // Nálepka: hotový obrázek 16 × 16 bodů zvětšený celým násobkem (2× = 32 × 32 bodů). Pamatuje se poslední.
 const STICKER_KEY = 'mapart-sticker';
 let sticker = STICKERS[0];
@@ -1575,23 +1577,20 @@ function stamp(x, y, value) {
   for (const m of mirrored(c.x, c.y, brush)) paintSquare(m.x, m.y, brush, value);
 }
 
-/** Čtverec v bodech (levý horní roh, strana) a jeho obrazy v zrcadle podle středu celého obrázku. */
-function mirrored(x, y, size) {
+/** Čtverec v bodech (levý horní roh, strana; u obdélníku i výška) a jeho obrazy v zrcadle podle středu obrázku. */
+function mirrored(x, y, size, h = size) {
   const out = [{ x, y }];
-  const mx = result.W - x - size, my = result.H - y - size;
+  const mx = result.W - x - size, my = result.H - y - h;
   if (mirror & 1) out.push({ x: mx, y, fx: true });
   if (mirror & 2) out.push({ x, y: my, fy: true });
   if (mirror === 3) out.push({ x: mx, y: my, fx: true, fy: true });
   return out; // fx, fy: kopie je převrácená zleva doprava, shora dolů (pro nálepky)
 }
 
-function paintSquare(cx, cy, size, value) {
+function paintSquare(cx, cy, size, value, h = size) {
   const xs = Math.max(0, cx), ys = Math.max(0, cy);
-  const y1 = Math.min(result.H, cy + size), x1 = Math.min(result.W, cx + size);
-  for (let yy = ys; yy < y1; yy++) {
-    const row = yy * LAYER;
-    for (let xx = xs; xx < x1; xx++) paintLayer[row + xx] = value;
-  }
+  const y1 = Math.min(result.H, cy + h), x1 = Math.min(result.W, cx + size);
+  if (x1 > xs) for (let yy = ys; yy < y1; yy++) paintLayer.fill(value, yy * LAYER + xs, yy * LAYER + x1);
   if (x1 > xs && y1 > ys) {
     if (!dirty) dirty = { x0: xs, y0: ys, x1, y1 };
     else {
@@ -1713,12 +1712,45 @@ function plotShape(s) {
   if (s.kind === 'line') line(a, b, put);
   else if (s.kind === 'rect') rectOutline(a, b, put);
   else ellipse(a, b, put);
+  if (s.filled && s.kind !== 'line') fillShape(s.kind, a, b, cell, s.value);
   const w = Math.abs(b.x - a.x) + 1, h = Math.abs(b.y - a.y) + 1;
   if (s.kind === 'line') {
     const n = Math.max(w, h);
     return `Čára: ${n} ${cell > 1 ? plural(n, 'políčko', 'políčka', 'políček') : plural(n, 'bod', 'body', 'bodů')}`;
   }
-  return `${SHAPE_NAMES[s.kind]}: ${w} × ${h} ${cell > 1 ? 'políček' : 'bodů'}`;
+  return `${(s.filled ? FILLED_NAMES : SHAPE_NAMES)[s.kind]}: ${w} × ${h} ${cell > 1 ? 'políček' : 'bodů'}`;
+}
+
+/** Vnitřek plného obdélníku nebo kruhu po řádcích (v mřížce po políčkách), i s obrazy v zrcadle. Obrys kreslí štětec. */
+function fillShape(kind, a, b, cell, value) {
+  const spans = new Map(); // řádek → [nejlevější, nejpravější] bod obrysu
+  const add = (x, y) => {
+    const s = spans.get(y);
+    if (!s) spans.set(y, [x, x]);
+    else { if (x < s[0]) s[0] = x; if (x > s[1]) s[1] = x; }
+  };
+  if (kind === 'rect') rectOutline(a, b, add);
+  else ellipse(a, b, add);
+  for (const [y, [x0, x1]] of spans) {
+    const w = (x1 - x0 + 1) * cell;
+    for (const m of mirrored(x0 * cell, y * cell, w, cell)) paintSquare(m.x, m.y, w, value, cell);
+  }
+}
+
+/** Obdélník a kruh: plné, nebo jen obrys. Přepíná druhé klepnutí na nástroj (nebo jeho klávesa znovu). */
+function toggleFilled() {
+  shapeFilled = !shapeFilled;
+  saveBrush();
+  updatePaintUi();
+  const again = `${TOUCH ? 'Klepni' : 'Klikni'} na ${SHAPE_NAMES[tool]} znovu`;
+  toast(shapeFilled
+    ? `Plné tvary: obdélník a kruh se rovnou vybarví. ${again} a kreslí se zase jen obrys.`
+    : `Tvary jen obrysem. ${again} a budou zase plné.`);
+}
+
+function shapeTool(t) {
+  if (tool === t && FILLED_NAMES[t]) toggleFilled();
+  else setTool(t);
 }
 
 function endShape() {
@@ -1930,7 +1962,7 @@ viewCanvas.addEventListener('pointerdown', (e) => {
       return;
     }
     if (SHAPE_TOOLS.includes(tool)) {
-      shape = { kind: tool, from: q, to: q, value: paintValue(), saved: paintLayer.slice(), box: null, count: paintCount, square: e.shiftKey };
+      shape = { kind: tool, from: q, to: q, value: paintValue(), saved: paintLayer.slice(), box: null, count: paintCount, square: e.shiftKey, filled: shapeFilled };
       paintCount = Math.max(paintCount, 1);
       drawShape(q, e.shiftKey);
       updateBrush();
@@ -2153,10 +2185,11 @@ function setTool(t) {
   if (SHAPE_TOOLS.includes(t) && !shapeTips.has(t)) {
     shapeTips.add(t); // poprvé napoví, jak se tvar kreslí
     const how = TOUCH ? 'táhni prstem' : 'táhni myší';
+    const fill = shapeFilled ? `Kreslí se plný, ${TOUCH ? 'klepnutím' : 'kliknutím'} na nástroj znovu jen obrys.` : `${TOUCH ? 'Klepni' : 'Klikni'} na nástroj znovu a bude rovnou plný.`;
     toast({
       line: `Čára: ${how} od začátku ke konci${TOUCH ? '' : ', se Shiftem vodorovně, svisle nebo šikmo'}.`,
-      rect: `Obdélník: ${how} od rohu k rohu${TOUCH ? '' : ', se Shiftem čtverec'}. Vybarvíš ho Výplní.`,
-      ellipse: `Kruh: ${how} od rohu k rohu${TOUCH ? '' : ', se Shiftem přesný kruh'}. Vybarvíš ho Výplní.`,
+      rect: `Obdélník: ${how} od rohu k rohu${TOUCH ? '' : ', se Shiftem čtverec'}. ${fill}`,
+      ellipse: `Kruh: ${how} od rohu k rohu${TOUCH ? '' : ', se Shiftem přesný kruh'}. ${fill}`,
     }[t]);
   }
   if (t !== 'move' && (view === 'original' || view === 'compare')) setView('result');
@@ -2167,6 +2200,12 @@ function setTool(t) {
 
 function updatePaintUi() {
   $$('[data-tool]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === tool)));
+  for (const b of $$('[data-tool="rect"], [data-tool="ellipse"]')) {
+    const t = b.dataset.tool;
+    b.classList.toggle('filled', shapeFilled); // vybarvená ikona
+    b.setAttribute('aria-label', shapeFilled ? FILLED_NAMES[t] : SHAPE_NAMES[t]);
+    b.title = `${shapeFilled ? FILLED_NAMES[t] : SHAPE_NAMES[t]}: táhni od rohu k rohu, se Shiftem ${t === 'rect' ? 'čtverec' : 'přesný kruh'} (${t === 'rect' ? 'O' : 'K'}). Dalším kliknutím ${shapeFilled ? 'jen obrys' : 'plný'}.`;
+  }
   const painting = tool !== 'move';
   $('#paint-opts').hidden = !painting;
   // všechny nástroje kreslení mají stejnou lištu, co se k nástroji nehodí, je jen vypnuté: kdyby se tlačítka
@@ -2246,7 +2285,7 @@ function updateBrush() {
   r.setAttribute('height', size);
 }
 
-$$('[data-tool]').forEach((b) => b.addEventListener('click', () => (b.dataset.tool === 'sticker' ? stickerTool() : setTool(b.dataset.tool))));
+$$('[data-tool]').forEach((b) => b.addEventListener('click', () => (b.dataset.tool === 'sticker' ? stickerTool() : shapeTool(b.dataset.tool))));
 $$('[data-brush]').forEach((b) => b.addEventListener('click', () => stepSize(Number(b.dataset.brush))));
 function toggleGrid() {
   gridSnap = !gridSnap;
@@ -2742,7 +2781,7 @@ document.addEventListener('keydown', (e) => {
   }
   else if (views[e.key]) setView(views[e.key]);
   else if (key === 'n') stickerTool();
-  else if (tools[key]) setTool(tools[key]);
+  else if (tools[key]) shapeTool(tools[key]);
   else if (e.key === '[' || e.key === ']') stepSize(e.key === ']' ? 1 : -1);
   else if (key === 'm') toggleGrid();
   else if (key === 'z') cycleMirror();
