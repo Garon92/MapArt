@@ -2790,6 +2790,7 @@ function textCard(t, i) {
       </div>
       <textarea id="tx-${i}" rows="2" maxlength="200" data-k="text" spellcheck="false" aria-describedby="txw-${i} txf-${i}"></textarea>
       <p class="hint warn text-warn" id="txw-${i}" hidden></p>
+      <span class="sr-only fit-live" role="status"></span>
       <div class="text-fit" hidden>
         <p class="hint warn text-warn" id="txf-${i}"></p>
         <div class="row buttons">
@@ -3034,7 +3035,8 @@ function syncFit() {
     if (box.dataset.k === key) return;
     box.dataset.k = key;
     box.hidden = !issue;
-    if (!issue) return;
+    const live = $('.fit-live', card);
+    if (!issue) { live.textContent = ''; return; }
     const canShrink = issue.kind !== 'out' && t.size > FONTS[t.font].min;
     const canWrap = issue.kind === 'wide' && Boolean(wrapped(t, i, result.W, result.H));
     $('[data-act="fit-size"]', box).hidden = !canShrink;
@@ -3042,9 +3044,12 @@ function syncFit() {
     $('[data-act="fit-move"]', box).hidden = issue.kind !== 'out';
     // když už opravit nejde (nejmenší písmo, bez mezery), aspoň co s tím
     const stuck = issue.kind !== 'out' && !canShrink && !canWrap;
-    $('p', box).textContent = issue.kind === 'wide' ? `Nápis je širší než ${map}, kraje se uříznou.${stuck ? ' Zkrať ho, nebo přidej mapu na šířku v části Velikost.' : ''}`
+    const msg = issue.kind === 'wide' ? `Nápis je širší než ${map}, kraje se uříznou.${stuck ? ' Zkrať ho, nebo přidej mapu na šířku v části Velikost.' : ''}`
       : issue.kind === 'tall' ? `Nápis je vyšší než ${map}, kus se uřízne.${stuck ? ' Zkrať ho, nebo přidej mapu na výšku v části Velikost.' : ''}`
         : gone ? `Nápis je celý mimo ${many ? 'mapy' : 'mapu'}, nebude vidět.` : `Kus nápisu je mimo ${many ? 'mapy' : 'mapu'} a uřízne se.`;
+    $('p', box).textContent = msg;
+    // čtečka obrazovky upozornění přečte z trvalé oblasti (ve skrytém bloku by ho minula), stejné ne při každém písmenu znovu
+    if (live.textContent !== msg) live.textContent = msg;
   });
   const rect = $('#overlay .sel');
   if (rect) rect.classList.toggle('cut', Boolean(selectedCut()));
