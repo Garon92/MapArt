@@ -320,8 +320,11 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 .color-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; max-height: 420px; overflow: auto; }
 .color-row, .block-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 6px; border: 0; border-radius: 8px; background: transparent; font-size: 13px; text-align: left; }
 .color-row:hover, .color-row:focus-visible { background: var(--hover); }
-.color-row[aria-pressed='true'] .what { text-decoration: line-through; color: var(--muted); }
-.color-row[aria-pressed='true'] .swatch { opacity: .35; }
+.color-row.gone .what { text-decoration: line-through; color: var(--muted); }
+.color-row.gone > .swatch:first-child { opacity: .35; }
+.color-row[aria-expanded='true'] { background: var(--hover); box-shadow: inset 3px 0 0 var(--accent); }
+.color-row .to { flex: none; margin: 0 -4px; color: var(--muted); font-size: 12px; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 6px 8px 32px; }
 .color-list .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .color-list .what small { color: var(--muted); }
 .color-list .n { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }

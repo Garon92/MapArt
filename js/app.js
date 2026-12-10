@@ -32,6 +32,7 @@ function defaults() {
     cutout: false, cutoutTol: 30,
     brightness: 0, contrast: 0, saturation: 0, sharpen: 0,
     mode: 'all', dither: 'floyd', strength: 85, exclude: [],
+    recolor: [],   // nahrazené barvy obrázku: [[z, na], …], na = -1 průhledná
     texts: [],
     paint: [],     // ruční úpravy bodů: běhy [y, x, délka, barva, …], barva 1 = průhledná
     item: { name: '', nameColor: 'gold', lore: '' },
@@ -45,7 +46,7 @@ let sourceIds = 0;
 let fontsVersion = 0;
 let dirty = null;    // tah tužkou nebo posun nápisu: body změněné od posledního snímku { x0, y0, x1, y1 }
 let strokeQueued = false;
-let img = null;      // převedený obrázek bez nápisů: { key, W, H, bytes, orig } (nápisy se kreslí zvlášť, převod je pomalý)
+let img = null;      // převedený obrázek bez nápisů: { key, W, H, bytes, orig, fixed } (nápisy se kreslí zvlášť, převod je pomalý)
 let base = null;     // výsledek bez ručních úprav: { key, W, H, bytes, orig, boxes } (+ from, texts, fonts pro patchTexts)
 let composeLater = 0; // odložené složení po překreslení nápisu (patchTexts)
 let peekOn = false;   // náhled v rohu je vidět (mobil, velký náhled odjel nahoru)
@@ -62,6 +63,7 @@ let viewScale = 1;
 let selected = -1;
 let opened = false;     // uživatel už něco otevřel, uložená práce ho nesmí přepsat
 let highlight = -1;     // barva zvýrazněná v náhledu (najetím na seznam barev)
+let listOpen = -1;      // rozbalená barva v seznamu (je zvýrazněná, dokud se nezavře)
 let listMode = 'colors';
 let projectId = projects.newId(); // pod tímhle se mapa ukládá do seznamu rozdělaných
 
@@ -70,6 +72,20 @@ const num = (v, min, max, def) => (typeof v === 'number' && Number.isFinite(v) ?
 const int = (v, min, max, def) => Math.round(num(v, min, max, def));
 const oneOf = (v, list, def) => (list.includes(v) ? v : def);
 const paletteByte = (v, def) => (Number.isInteger(v) && colorOfByte(v) ? v : def);
+
+function sanitizeRecolor(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const r of raw) {
+    if (!Array.isArray(r)) continue;
+    const from = paletteByte(r[0], -1), to = r[1] === -1 ? -1 : paletteByte(r[1], -2);
+    if (from < 0 || to === -2 || from === to || seen.has(from)) continue;
+    seen.add(from);
+    out.push([from, to]);
+  }
+  return out.slice(0, 64);
+}
 
 function sanitize(raw) {
   if (!raw || typeof raw !== 'object') return defaults();
@@ -96,6 +112,7 @@ function sanitize(raw) {
     dither: oneOf(raw.dither, DITHERS, 'floyd'),
     strength: int(raw.strength, 0, 100, 85),
     exclude: Array.isArray(raw.exclude) ? [...new Set(raw.exclude.filter((b) => paletteByte(b, -1) >= 0))].slice(0, 244) : [],
+    recolor: sanitizeRecolor(raw.recolor),
     texts: Array.isArray(raw.texts) ? raw.texts.slice(0, 20).map(sanitizeText) : [],
     paint: sanitizePaint(raw.paint),
     item: {
@@ -404,13 +421,38 @@ function requestRender() {
 
 /** Klíč převodu obrázku: všechno kromě nápisů, ručních úprav, názvu a hráče. */
 function imageKey() {
-  const { item, player, paint, texts, ...rest } = state;
+  const { item, player, paint, texts, recolor, ...rest } = state;
   return `${source?.id ?? 0}|${JSON.stringify(rest)}`;
 }
 
 /** Klíč všeho, na čem závisí základ obrázku (bez ručních úprav, názvu a hráče). */
 function baseKey() {
-  return `${imageKey()}|${fontsVersion}|${JSON.stringify(state.texts)}`;
+  return `${recolorKey(imageKey())}|${fontsVersion}|${JSON.stringify(state.texts)}`;
+}
+
+const recolorKey = (key) => (state.recolor.length ? `${key}|${JSON.stringify(state.recolor)}` : key);
+
+/** Přemapování bajtů podle nahrazených barev (null = nic se nenahrazuje). */
+function recolorMap(st) {
+  if (!st.recolor.length) return null;
+  const map = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) map[i] = i;
+  for (const [from, to] of st.recolor) map[from] = to < 0 ? 0 : inModeOf(st.mode, to);
+  return map;
+}
+
+let tinted = null; // obrázek po nahrazení barev (jen body obrázku, pozadí a ohraničení ne)
+/** Převedený obrázek s nahrazenými barvami; bez nahrazení je to rovnou img. Počítá se jen přemapování bajtů. */
+function shownImage() {
+  if (!state.recolor.length) return img;
+  const key = recolorKey(img.key);
+  if (tinted?.key === key) return tinted;
+  const map = recolorMap(state);
+  const src = img.bytes, fixed = img.fixed;
+  const bytes = new Uint8Array(src.length);
+  for (let i = 0; i < src.length; i++) bytes[i] = fixed?.[i] ? src[i] : map[src[i]];
+  tinted = { key, W: img.W, H: img.H, bytes, orig: img.orig, fixed };
+  return tinted;
 }
 
 // Převod barev je nejpomalejší krok. U velkých obrázků běží ve vlastním vlákně, ať se stránka nesekne,
@@ -436,7 +478,7 @@ function render() {
   // změnily se jen nápisy: obrázek pod nimi je hotový, převádět ho znovu není potřeba
   if (img && img.key === ik) {
     if (patchTexts(key)) return;
-    base = withTexts(img, state);
+    base = withTexts(shownImage(), state);
     compose();
     return;
   }
@@ -446,7 +488,7 @@ function render() {
     clearTimeout(busyTimer);
     $('#viewer').classList.remove('busy');
     img = { key: ik, ...computeImage(state, source) };
-    base = withTexts(img, state);
+    base = withTexts(shownImage(), state);
     compose();
     return;
   }
@@ -470,7 +512,7 @@ function finishJob({ id, bytes, rgba }) {
   // mezitím se obrázek vrátil do stavu, který už je spočítaný: tenhle výsledek je navíc
   if (img && img.key === imageKey() && j.key !== img.key) { render(); return; }
   img = { key: j.key, ...finishImage(j.st, { ...j.prep, rgba }, bytes) };
-  base = withTexts(img, state); // nápisy vždy podle současného stavu, i na mezivýsledku
+  base = withTexts(shownImage(), state); // nápisy a nahrazené barvy vždy podle současného stavu, i na mezivýsledku
   compose();
   if (base.key !== baseKey()) render();
 }
@@ -563,10 +605,13 @@ function prepareBase(st, src, filters = true, rect = null) {
 /** Po převodu barev: pozadí a ohraničení. Nápisy kreslí withTexts. */
 function finishImage(st, { W, H, rgba, bg, bgRgb }, bytes) {
   const orig = rgba;
+  // body pozadí a ohraničení: nahrazení barev se jich netýká (mají vlastní nastavení)
+  const fixed = bgRgb || st.borderWidth > 0 ? new Uint8Array(W * H) : null;
   for (let i = 0; i < bytes.length; i++) {
     if (orig[i * 4 + 3] >= 128) { orig[i * 4 + 3] = 255; continue; }
     if (bgRgb) {
       bytes[i] = bg;
+      fixed[i] = 1;
       orig[i * 4] = bgRgb[0]; orig[i * 4 + 1] = bgRgb[1]; orig[i * 4 + 2] = bgRgb[2]; orig[i * 4 + 3] = 255;
     } else {
       orig[i * 4 + 3] = 0;
@@ -581,11 +626,12 @@ function finishImage(st, { W, H, rgba, bg, bgRgb }, bytes) {
         if (x >= w && y >= w && x < W - w && y < H - w) { x = W - w - 1; continue; }
         const i = y * W + x;
         bytes[i] = b;
+        fixed[i] = 1;
         orig[i * 4] = r; orig[i * 4 + 1] = g; orig[i * 4 + 2] = bl; orig[i * 4 + 3] = 255;
       }
     }
   }
-  return { W, H, bytes, orig };
+  return { W, H, bytes, orig, fixed };
 }
 
 /** Nápisy přes převedený obrázek. Obrázek zůstane, jak je, nápisy jdou do kopie. */
@@ -642,7 +688,8 @@ function stampText(t, m, mode, W, H, bytes, orig, clip) {
  * se dopočítají po chvilce klidu (nebo hned, když na výsledek někdo čeká). Vrací false, když to nejde.
  */
 function patchTexts(key) {
-  if (!base?.texts || base.from !== img || base.fonts !== fontsVersion || !result || result.W !== base.W || result.H !== base.H) return false;
+  if (!base?.texts || base.from !== shownImage() || base.fonts !== fontsVersion || !result || result.W !== base.W || result.H !== base.H) return false;
+  const from = base.from;
   const cur = state.texts;
   if (!cur.length || cur.length !== base.texts.length) return false;
   const { W, H, bytes, orig } = base;
@@ -666,8 +713,8 @@ function patchTexts(key) {
   if (x0 < x1 && y0 < y1) {
     // to místo znovu z obrázku bez nápisů a do něj všechny nápisy, které tam sahají, ve stejném pořadí
     for (let y = y0; y < y1; y++) {
-      bytes.set(img.bytes.subarray(y * W + x0, y * W + x1), y * W + x0);
-      orig.set(img.orig.subarray((y * W + x0) * 4, (y * W + x1) * 4), (y * W + x0) * 4);
+      bytes.set(from.bytes.subarray(y * W + x0, y * W + x1), y * W + x0);
+      orig.set(from.orig.subarray((y * W + x0) * 4, (y * W + x1) * 4), (y * W + x0) * 4);
     }
     const clip = { x0, y0, x1, y1 };
     for (let j = 0; j < cur.length; j++) {
@@ -885,19 +932,25 @@ function viewPixels() {
 
 function highlighted() {
   const src = result.rgba, bytes = result.bytes;
+  // nahrazená barva: body, které ji měly (teď mají tu novou)
+  const map = recolorOf(highlight) === undefined ? null : recolorMap(state);
+  const was = map && img?.W === result.W && img?.H === result.H ? img.bytes : null;
+  const target = was ? map[highlight] : highlight;
   const out = new Uint8ClampedArray(src.length);
-  const [hr, hg, hb] = colorOfByte(highlight)?.rgb ?? [0, 0, 0];
+  const [hr, hg, hb] = colorOfByte(target)?.rgb ?? [0, 0, 0];
   const to = 0.3 * hr + 0.59 * hg + 0.11 * hb > 128 ? 40 : 220; // ať zvýrazněná barva vynikne
+  let hits = 0;
   for (let i = 0, j = 0; i < bytes.length; i++, j += 4) {
-    if (bytes[i] === highlight) {
-      out[j] = src[j]; out[j + 1] = src[j + 1]; out[j + 2] = src[j + 2]; out[j + 3] = 255;
+    if (bytes[i] === target && (!was || was[i] === highlight)) {
+      hits++;
+      out[j] = src[j]; out[j + 1] = src[j + 1]; out[j + 2] = src[j + 2]; out[j + 3] = src[j + 3];
     } else if (src[j + 3]) {
       const y = 0.3 * src[j] + 0.59 * src[j + 1] + 0.11 * src[j + 2];
       out[j] = out[j + 1] = out[j + 2] = to + (y - to) * 0.18;
       out[j + 3] = 255;
     }
   }
-  return out;
+  return hits ? out : src; // barva v obrázku není (vyřazená): náhled zůstane, jak je
 }
 
 function drawView() {
@@ -2193,6 +2246,7 @@ async function openDitherCompare() {
   const sample = ditherSample(st, at.x, at.y, s);
   const W = st.columns * MAP, H = st.rows * MAP, bw = st.borderWidth;
   const border = bw > 0 ? inModeOf(st.mode, st.borderColor) : -1;
+  const map = recolorMap(st);
   for (const c of grid.querySelectorAll('canvas')) {
     await new Promise((r) => setTimeout(r)); // dlaždice naskakují postupně, stránka zatím reaguje
     if (run !== ditherRun) return;
@@ -2202,6 +2256,7 @@ async function openDitherCompare() {
         const i = y * s + x, gx = at.x + x, gy = at.y + y;
         if (border >= 0 && (gx < bw || gy < bw || gx >= W - bw || gy >= H - bw)) bytes[i] = border;
         else if (sample.rgba[i * 4 + 3] < 128 && sample.bg >= 0) bytes[i] = sample.bg;
+        else if (map) bytes[i] = map[bytes[i]];
       }
     }
     c.width = c.height = s;
@@ -2646,33 +2701,105 @@ function setHighlight(byte) {
   drawView();
 }
 
-function colorRow(byte, n) {
+const recolorOf = (byte) => state.recolor.find(([from]) => from === byte)?.[1];
+const colorName = (byte) => { const c = colorOfByte(byte); return `${c.name}, ${SHADE_NAMES[c.shade]}`; };
+
+function colorRow(byte, n, left = n) {
   const c = colorOfByte(byte);
   const off = state.exclude.includes(byte);
+  const to = recolorOf(byte);
+  const open = listOpen === byte;
   const li = document.createElement('li');
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'color-row';
+  b.classList.toggle('gone', off || (to !== undefined && !left)); // část bodů může zůstat (pozadí, nápisy…)
   b.dataset.byte = String(byte);
-  b.setAttribute('aria-pressed', String(off));
-  b.title = off ? 'Vrátit barvu do obrázku' : 'Vyřadit barvu z obrázku';
+  b.setAttribute('aria-expanded', String(open));
+  b.title = open ? 'Zavřít' : 'Ukázat v obrázku, vyřadit nebo nahradit jinou';
   const sw = document.createElement('span');
   sw.className = 'swatch';
   sw.style.background = rgbCss(byte);
+  b.append(sw);
+  if (to !== undefined) {
+    const arrow = document.createElement('span');
+    arrow.className = 'to';
+    arrow.textContent = '→';
+    const sw2 = document.createElement('span');
+    sw2.className = to < 0 ? 'swatch none' : 'swatch';
+    if (to >= 0) sw2.style.background = rgbCss(inMode(to));
+    b.append(arrow, sw2);
+  }
   const what = document.createElement('span');
   what.className = 'what';
-  what.textContent = `${c.name}, ${SHADE_NAMES[c.shade]} `;
+  what.textContent = `${colorName(byte)} `;
   const small = document.createElement('small');
   small.textContent = c.block;
   what.append(small);
   const count = document.createElement('span');
   count.className = 'n';
-  count.textContent = off && !n ? 'vyřazená' : fmtN(n);
-  b.append(sw, what, count);
+  count.textContent = n ? fmtN(n) : off ? 'vyřazená' : to !== undefined ? 'nahrazená' : '0';
+  b.append(what, count);
   // čtečka by jinak spojila blok a počet do jednoho slova
-  b.setAttribute('aria-label', `${c.name}, ${SHADE_NAMES[c.shade]}, blok ${c.block}, ${off && !n ? 'vyřazená' : `${fmtN(n)} ${plural(n, 'bod', 'body', 'bodů')}`}`);
+  let fate = off ? 'vyřazená' : to === undefined ? '' : to < 0 ? 'nahrazená průhlednou' : `nahrazená barvou ${colorName(to)}`;
+  if (to !== undefined && left) fate += `, ${fmtN(left)} ${plural(left, 'bod zůstal', 'body zůstaly', 'bodů zůstalo')} (pozadí, ohraničení, nápisy nebo ruční úpravy)`;
+  const amount = `${fmtN(n)} ${plural(n, 'bod', 'body', 'bodů')}`;
+  b.setAttribute('aria-label', `${colorName(byte)}, blok ${c.block}, ${fate && !n ? fate : fate ? `${amount}, ${fate}` : amount}`);
   li.append(b);
+  if (open) {
+    const bar = document.createElement('div');
+    bar.className = 'row-actions';
+    const act = (label, name, title) => {
+      const a = document.createElement('button');
+      a.type = 'button';
+      a.className = 'btn small';
+      a.dataset.colorAct = name;
+      a.textContent = label;
+      if (title) a.title = title;
+      return a;
+    };
+    if (off) bar.append(act('Vrátit do obrázku', 'restore'));
+    else if (to !== undefined) bar.append(act('Vrátit původní', 'restore'), act('Jiná barva…', 'replace'));
+    else bar.append(act('Vyřadit', 'exclude', 'Obrázek si místo ní najde nejbližší jinou barvu'), act('Nahradit…', 'replace', 'Všechny body téhle barvy v obrázku dostanou barvu, kterou vybereš'));
+    li.append(bar);
+  }
   return li;
+}
+
+function colorAction(act, byte) {
+  if (act === 'replace') {
+    const was = state.recolor.map((r) => r.slice());
+    const others = was.filter(([from]) => from !== byte);
+    pickColor(`Nahradit: ${colorName(byte)}`, recolorOf(byte) ?? byte, (to) => {
+      state.recolor = to === byte ? others : [...others, [byte, to]];
+      requestRender();
+      changed();
+    }, { transparent: true, preview: (to) => { state.recolor = to === null || to === byte ? (to === null ? was : others) : [...others, [byte, to]]; requestRender(); } });
+    return;
+  }
+  if (act === 'exclude') {
+    state.exclude.push(byte);
+    listOpen = -1;
+  } else if (act === 'restore') {
+    state.exclude = state.exclude.filter((b) => b !== byte);
+    state.recolor = state.recolor.filter(([from]) => from !== byte);
+  }
+  setHighlight(listOpen);
+  requestRender();
+  changed();
+}
+
+/** Kolik bodů obrázku dostalo místo své barvy jinou (podle nahrazení), po barvách; null = nic. */
+function replacedCounts() {
+  const map = recolorMap(state);
+  if (!map || !img || img.W !== result.W || img.H !== result.H) return null;
+  const was = img.bytes, now = result.bytes, fixed = img.fixed;
+  const out = new Int32Array(256);
+  for (let i = 0; i < was.length; i++) {
+    const f = was[i];
+    if (map[f] !== f && now[i] === map[f] && !fixed?.[i]) out[f]++;
+  }
+  return out;
 }
 
 function blockRows() {
@@ -2724,10 +2851,13 @@ function blockRows() {
 function updateColorList() {
   if (!result) return;
   $('#colors-count').textContent = `(${result.counts.size})`;
-  if (!$('#colors-section').open) return;
-  const ex = state.exclude;
-  $('#exclude-reset').hidden = !ex.length || listMode !== 'colors';
-  $('#exclude-reset').textContent = `Vrátit vyřazené barvy (${ex.length})`;
+  // během výběru barvy (náhled nahrazení) se seznam nepřekresluje: tlačítko, ze kterého se výběr otevřel,
+  // musí zůstat, ať se na něj po zavření vrátí klávesnice; po zavření se seznam překreslí
+  if (!$('#colors-section').open || $('#picker').open) return;
+  const ex = state.exclude, rc = state.recolor;
+  $('#exclude-reset').hidden = !(ex.length + rc.length) || listMode !== 'colors';
+  const which = ex.length && rc.length ? 'vyřazené a nahrazené' : ex.length ? 'vyřazené' : 'nahrazené';
+  $('#exclude-reset').textContent = `Vrátit ${which} barvy (${ex.length + rc.length})`;
   $$('[data-list]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.list === listMode)));
   const list = $('#color-list');
   if (listMode === 'blocks') {
@@ -2736,12 +2866,23 @@ function updateColorList() {
     list.replaceChildren(...rows);
     return;
   }
-  $('#colors-hint').textContent = 'Najetím ukážeš, kde barva v obrázku je. Kliknutím ji vyřadíš a obrázek si najde nejbližší jinou. Nápisy, pozadí a ohraničení zůstanou, jak jsou.';
-  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.byte : null;
-  const rows = [...result.counts].sort((a, b) => b[1] - a[1]);
-  for (const b of ex) if (!result.counts.has(b)) rows.push([b, 0]);
-  list.replaceChildren(...rows.map(([byte, n]) => colorRow(byte, n)));
-  if (focused) $(`[data-byte="${focused}"]`, list)?.focus();
+  $('#colors-hint').textContent = `${TOUCH ? 'Klepni na barvu: ukáže se, kde v obrázku je, a půjde ji' : 'Najetím ukážeš, kde barva v obrázku je. Po kliknutí ji jde'} vyřadit (obrázek si najde nejbližší jinou), nebo nahradit barvou, kterou vybereš. Nápisy, pozadí, ohraničení a ruční úpravy zůstanou, jak jsou.`;
+  // po překreslení seznamu zůstane klávesnice na stejné barvě (a na stejném tlačítku, pokud ještě je)
+  const active = list.contains(document.activeElement) ? document.activeElement : null;
+  const focused = active?.closest('li')?.querySelector('[data-byte]')?.dataset.byte ?? null;
+  const focusedAct = active?.matches(':focus-visible') ? active.dataset.colorAct : null;
+  // nahrazená barva počítá i body, které teď mají novou barvu, ať v seznamu neuskočí na konec
+  const moved = replacedCounts();
+  const rows = [...result.counts].map(([b, n]) => [b, n + (moved ? moved[b] : 0)]);
+  for (const [b] of rc) if (!result.counts.has(b) && !ex.includes(b)) rows.push([b, moved ? moved[b] : 0]);
+  rows.sort((a, b) => b[1] - a[1]);
+  for (const b of ex) if (!rows.some(([x]) => x === b)) rows.push([b, 0]);
+  if (listOpen >= 0 && !rows.some(([b]) => b === listOpen)) listOpen = -1;
+  list.replaceChildren(...rows.map(([byte, n]) => colorRow(byte, n, result.counts.get(byte) ?? 0)));
+  if (focused && (active.dataset.byte || focusedAct)) {
+    const li = $(`[data-byte="${focused}"]`, list)?.closest('li');
+    if (li) ((focusedAct && $(`[data-color-act="${focusedAct}"]`, li)) || $('[data-byte]', li)).focus();
+  }
 }
 
 // sbalené a rozbalené části panelu si prohlížeč pamatuje
@@ -2756,36 +2897,60 @@ for (const d of $$('#panel > details[id]')) {
 }
 
 $('#colors-section').addEventListener('toggle', () => {
-  if (!$('#colors-section').open) setHighlight(-1);
+  if (!$('#colors-section').open) { listOpen = -1; setHighlight(-1); }
   updateColorList();
 });
 $$('[data-list]').forEach((b) => b.addEventListener('click', () => {
   listMode = b.dataset.list;
+  listOpen = -1;
   setHighlight(-1);
   updateColorList();
 }));
 $('#color-list').addEventListener('click', (e) => {
+  const act = e.target.closest('[data-color-act]')?.dataset.colorAct;
+  if (act) { colorAction(act, listOpen); return; }
   const row = e.target.closest('[data-byte]');
   if (!row) return;
+  // klepnutí barvu rozbalí: zůstane zvýrazněná v náhledu a nabídne vyřazení nebo nahrazení
   const byte = Number(row.dataset.byte);
-  const i = state.exclude.indexOf(byte);
-  if (i >= 0) state.exclude.splice(i, 1);
-  else state.exclude.push(byte);
-  requestRender();
-  changed();
+  listOpen = listOpen === byte ? -1 : byte;
+  setHighlight(listOpen);
+  updateColorList();
 });
 const hoverRow = (e) => {
   const row = e.target.closest?.('[data-byte]');
-  setHighlight(row ? Number(row.dataset.byte) : -1);
+  setHighlight(row ? Number(row.dataset.byte) : listOpen);
 };
+function closeColor() {
+  const byte = listOpen;
+  listOpen = -1;
+  setHighlight(-1);
+  updateColorList();
+  return byte;
+}
+$('#color-list').addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || listOpen < 0) return;
+  e.preventDefault();
+  const byte = closeColor();
+  if (!$('#color-list').contains(document.activeElement)) $(`#color-list [data-byte="${byte}"]`)?.focus();
+});
+// klepnutí nebo změna jinde rozbalenou barvu zavře, ať náhled nezůstane zbytečně šedý
+// (posouvání stránky klepnutí není, náhled v rohu a okna s nabídkami ji nechají otevřenou)
+const closeColorOutside = (e) => {
+  if (listOpen >= 0 && !$('#color-list').contains(e.target) && !e.target.closest?.('dialog, #peek')) closeColor();
+};
+for (const type of ['click', 'input', 'change']) document.addEventListener(type, closeColorOutside, true);
 $('#color-list').addEventListener('pointerover', hoverRow);
 $('#color-list').addEventListener('focusin', hoverRow);
-$('#color-list').addEventListener('pointerleave', () => setHighlight(-1));
+$('#color-list').addEventListener('pointerleave', () => setHighlight(listOpen));
 $('#color-list').addEventListener('focusout', (e) => {
-  if (!$('#color-list').contains(e.relatedTarget)) setHighlight(-1);
+  if (!$('#color-list').contains(e.relatedTarget)) setHighlight(listOpen);
 });
 $('#exclude-reset').addEventListener('click', () => {
   state.exclude = [];
+  state.recolor = [];
+  listOpen = -1;
+  setHighlight(-1);
   requestRender();
   changed();
 });
