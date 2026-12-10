@@ -273,7 +273,7 @@ input[type='range'] { display: block; width: 100%; margin: 6px 0 0; accent-color
 .dither-tile span { font-size: 14px; font-weight: 650; }
 .dither-tile small { color: var(--muted); font-size: 12px; line-height: 1.3; }
 .dialog.help .dialog-body { max-height: min(70vh, 640px); overflow: auto; padding-bottom: 16px; }
-.dialog.help h3 { margin: 14px 0 6px; font-size: 14px; }
+.dialog.help h3 { margin: 20px 0 6px; font-size: 14px; }
 .dialog.help h3:first-child { margin-top: 4px; }
 .help-steps, .help-tips { margin: 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
 .help-steps li, .help-tips li { margin: 3px 0; }
