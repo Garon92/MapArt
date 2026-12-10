@@ -96,6 +96,7 @@
   <link rel="modulepreload" href="js/sample.js">
   <link rel="modulepreload" href="js/store.js">
   <link rel="modulepreload" href="js/projects.js">
+  <link rel="modulepreload" href="js/qr.js">
 </head>
 <body>
   <header class="top">
@@ -335,10 +336,13 @@
       </details>
 
       <details open id="texts-section">
-        <summary>Nápisy</summary>
+        <summary>Nápisy a QR kódy</summary>
         <div id="texts"></div>
         <p class="hint">Nápis vyber kliknutím a táhni ho v náhledu, šipkami ho posuneš o jeden bod (se Shiftem o osm). Přepíšeš ho tlačítkem Přepsat pod ním nebo dvojklikem.</p>
-        <button class="btn small" type="button" id="add-text">+ Přidat nápis</button>
+        <div class="row buttons">
+          <button class="btn small" type="button" id="add-text">+ Přidat nápis</button>
+          <button class="btn small" type="button" id="add-qr" title="QR kód s odkazem, třeba na Discord nebo webovou mapu serveru. Telefon ho přečte přímo z mapy ve hře.">+ QR kód</button>
+        </div>
       </details>
 
       <details open id="item-section">
@@ -626,6 +630,7 @@
         <li>Nápis přes fotku je čitelnější s obrysem nebo s podkladem.</li>
         <li>Do nápisu jdou vložit symboly ♥ ★ ☺ ♫ ✓ → tlačítky nad textem, pod tlačítkem <em>⋯</em> jsou další: kytka, slunce, dort, dárek, vločka, stromeček, vajíčko, zajíček, diamant, meč, krumpáč, domek, dopis, výstraha, křížek a šipky. Pixelové písmo umí i emoji z mobilu, ❤️ nakreslí jako ♥, ⭐ jako ★ a 💎 jako diamant.</li>
         <li>Další nápis se stejným písmem a barvami přidá tlačítko <em>Kopie</em>.</li>
+        <li><em>+ QR kód</em> přidá kód s odkazem nebo krátkým textem, třeba na Discord nebo webovou mapu serveru. Telefon ho přečte fotoaparátem přímo z mapy ve hře. Posouvá se a zvětšuje jako nápis; kolem má světlý okraj, ať ho telefon najde i uprostřed obrázku. Barvy jdou změnit, tmavé čtverečky ale musí zůstat výrazně tmavší než světlé.</li>
         <li>Duhový nápis: v barvě písmen vyber nahoře <em>Duha</em>, každé písmeno pak bude mít jinou barvu. Pod ní jsou přechody shora dolů (Oheň, Zlato, Led…) a <em>Vlastní přechod</em> ze dvou barev podle tebe, stejné jdou dát i do pozadí. Na světlém pozadí nápisu pomůže obrys.</li>
         <li class="mouse-only">V nabídce barev stačí najet myší na políčko (nebo přejít šipkami) a náhled barvu hned ukáže. Změní se až kliknutím, jinak zůstane původní.</li>
       </ul>

@@ -9,6 +9,7 @@ import { LAYER, encodeLayer, decodeLayer, line, region, ellipse, rectOutline, co
 import { STICKERS, STICKER_SIZE } from './stickers.js';
 import { frontView, looksSlim, findSkin } from './skin.js';
 import { sampleLandscape } from './sample.js';
+import { qrEncode, QR_RECOVERY } from './qr.js';
 import * as store from './store.js';
 import * as projects from './projects.js';
 
@@ -19,7 +20,10 @@ const FONTS = {
   pixel: { label: 'Pixelové', min: 1, max: 12, unit: '×' },
   sans: { label: 'Tučné', css: '800 {s}px Figtree, system-ui, sans-serif', min: 8, max: 240, unit: ' px' },
   serif: { label: 'Patkové', css: '700 {s}px Fraunces, Georgia, serif', min: 8, max: 240, unit: ' px' },
+  qr: { label: 'QR kód', min: 1, max: 8, unit: '×' }, // velikost = bodů mapy na jeden čtvereček kódu
 };
+// Světlý okraj kolem QR kódu ve čtverečcích: podle normy 4, telefonům stačí 2 (na mapě je místa málo).
+const QR_QUIET = 2;
 const EFFECTS = { outline: 'Obrys', shadow: 'Stín', box: 'Podklad', none: 'Bez okraje' };
 // Duhový nápis: každé písmeno jinou barvou, pořád dokola červená, oranžová, žlutá, zelená, modrá, fialová
 // (oheň, oranžová vlna, žlutá vlna, smaragd, lapis, purpurová vlna; nejsvětlejší odstín, který paleta má).
@@ -225,11 +229,11 @@ function sanitizeText(t) {
   return {
     text: String(t?.text ?? '').slice(0, 200),
     font,
-    size: int(t?.size, f.min, f.max, font === 'pixel' ? 2 : 24),
+    size: int(t?.size, f.min, f.max, font === 'pixel' ? 2 : font === 'qr' ? 3 : 24),
     x: num(t?.x, -1, 2, 0.5),
     y: num(t?.y, -1, 2, 0.5),
     color: paletteByte(t?.color, WHITE),
-    fill: oneOf(t?.fill, ['color', RAINBOW, GRADIENT], 'color'),
+    fill: font === 'qr' ? 'color' : oneOf(t?.fill, ['color', RAINBOW, GRADIENT], 'color'),
     color2: paletteByte(t?.color2, BLACK), // dolní barva přechodu
     effect: oneOf(t?.effect, Object.keys(EFFECTS), 'outline'),
     effectColor: paletteByte(t?.effectColor, BLACK),
@@ -443,6 +447,19 @@ function drawSource(W, H, st, s) {
   wctx.restore();
 }
 
+const qrCache = new Map();
+/** QR kód textu nápisu (bez mezer na krajích); posledních pár se pamatuje, maska se počítá často. */
+function qrOf(text) {
+  const key = text.trim();
+  let q = qrCache.get(key);
+  if (q === undefined) {
+    q = qrEncode(key);
+    qrCache.set(key, q);
+    if (qrCache.size > 30) qrCache.delete(qrCache.keys().next().value);
+  }
+  return q;
+}
+
 /**
  * Maska nápisu jen v okolí písmen, ať se u velkých obrázků nepracuje s celou plochou.
  * Vrací { box, ext, ox, oy, mw, mh, mask }: box je těsný obdélník bodů nápisu v mapě,
@@ -454,7 +471,16 @@ function textMask(t, W, H) {
   const cx = Math.round(t.x * W), cy = Math.round(t.y * H);
   let ox, oy, mw, mh, on;
   let measured = null; // písmo z prohlížeče: kam sahá podle měření (maska se ořízne mapou)
-  if (t.font === 'pixel') {
+  if (t.font === 'qr') {
+    // čtverečky kódu po size × size bodech, střed kódu na místě nápisu
+    const q = qrOf(t.text);
+    if (!q) return null;
+    const s = t.size, n = q.size;
+    mw = mh = n * s;
+    ox = cx - Math.floor(mw / 2);
+    oy = cy - Math.floor(mh / 2);
+    on = (i) => q.modules[Math.floor(Math.floor(i / mw) / s) * n + Math.floor((i % mw) / s)];
+  } else if (t.font === 'pixel') {
     const m = pixelTextMask(t.text, t.size, t.align, t.fill === RAINBOW);
     ox = cx - Math.floor(m.w / 2);
     oy = cy - Math.floor(m.capBlock / 2) - m.capTop;
@@ -883,7 +909,8 @@ function withTexts(im, st) {
 }
 
 // obrys, stín i podklad sahají nejvýš o šířku okraje a dva body dál než písmena
-const textPad = (t) => (t.effect === 'none' ? 0 : (t.effectSize ?? 1) + 2);
+// u QR kódu světlý okraj (QR_QUIET čtverečků)
+const textPad = (t) => (t.font === 'qr' ? QR_QUIET * t.size : t.effect === 'none' ? 0 : (t.effectSize ?? 1) + 2);
 
 /** Nakreslí nápis (jeho masku m) do bajtů a barev předlohy; clip = jen tenhle obdélník. */
 function stampText(t, m, mode, W, H, bytes, orig, clip) {
@@ -898,8 +925,13 @@ function stampText(t, m, mode, W, H, bytes, orig, clip) {
     }
   }
   const layer = new Uint8Array(w * h);
-  const fill = t.fill === RAINBOW ? rainbowBytes(mode) : t.fill === GRADIENT ? gradientBytes(mode, t.color, t.color2) : inModeOf(mode, t.color);
-  paintText(layer, w, h, local, fill, t.effect, inModeOf(mode, t.effectColor), t.effectSize);
+  if (t.font === 'qr') {
+    // tmavé čtverečky na světlém podkladu, ten sahá o okraj dál (podklad má okraj o bod větší než jeho číslo)
+    paintText(layer, w, h, local, inModeOf(mode, t.color), 'box', inModeOf(mode, t.effectColor), pad - 1);
+  } else {
+    const fill = t.fill === RAINBOW ? rainbowBytes(mode) : t.fill === GRADIENT ? gradientBytes(mode, t.color, t.color2) : inModeOf(mode, t.color);
+    paintText(layer, w, h, local, fill, t.effect, inModeOf(mode, t.effectColor), t.effectSize);
+  }
   const cx0 = Math.max(x0, clip ? clip.x0 : 0), cy0 = Math.max(y0, clip ? clip.y0 : 0);
   const cx1 = Math.min(x0 + w, clip ? clip.x1 : W), cy1 = Math.min(y0 + h, clip ? clip.y1 : H);
   for (let y = cy0; y < cy1; y++) {
@@ -3367,6 +3399,11 @@ function newText() {
   };
 }
 
+/** Nový QR kód: černé čtverečky na bílém, uprostřed, čtverečky po 3 bodech (běžný odkaz se vejde na jednu mapu). */
+function newQr() {
+  return { ...newText(), text: '', font: 'qr', size: 3, x: 0.5, y: 0.5, color: BLACK, fill: 'color', effect: 'box', effectColor: WHITE };
+}
+
 /** 255 barev přechodu pro masku nápisu (index = hodnota bodu − 1), vždy jen z povolených odstínů palety. */
 function gradientBytes(mode, top, bottom) {
   const key = `${mode} ${top} ${bottom}`;
@@ -3449,7 +3486,7 @@ function textCard(t, i) {
     </div>
     <div class="row two">
       <label class="field">Písmo
-        <select data-k="font">${Object.entries(FONTS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select>
+        <select data-k="font">${Object.entries(FONTS).filter(([k]) => k !== 'qr').map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select>
       </label>
       <label class="field">Velikost <output aria-hidden="true"></output>
         <input type="range" data-k="size" min="${f.min}" max="${f.max}" step="1" aria-label="Velikost písma">
@@ -3475,6 +3512,18 @@ function textCard(t, i) {
       <button type="button" class="btn small" data-act="copy" title="Další nápis se stejným písmem, barvou a okrajem">Kopie</button>
       <button type="button" class="btn small danger" data-act="remove">Smazat</button>
     </div>`;
+  if (t.font === 'qr') {
+    // QR kód: místo písma a okraje jen velikost a dvě barvy
+    el.classList.add('qr');
+    $(`label[for="tx-${i}"]`, el).textContent = 'Odkaz nebo text';
+    $('.sym-seg', el).remove();
+    $('textarea', el).placeholder = 'https://…';
+    $('[data-k="font"]', el).closest('label').hidden = true;
+    $('[data-k="size"]', el).setAttribute('aria-label', 'Velikost QR kódu');
+    $('[data-k="effect"]', el).hidden = true;
+    $('[data-pick="color"]', el).lastChild.textContent = 'Tmavé';
+    $('[data-act="copy"]', el).title = 'Další QR kód se stejnými barvami';
+  }
   $('[data-k="text"]', el).value = t.text;
   $('[data-k="font"]', el).value = t.font;
   $('[data-k="size"]', el).value = t.size;
@@ -3499,6 +3548,11 @@ const FX_SIZE = {
 };
 
 function syncEffect(card, t) {
+  if (t.font === 'qr') {
+    $('.fx-size', card).hidden = true;
+    $('.effect-label', card).textContent = 'Světlé';
+    return;
+  }
   const none = t.effect === 'none';
   $('[data-pick="effectColor"]', card).hidden = none;
   $('.fx-size', card).hidden = none;
@@ -3558,9 +3612,35 @@ $('#symbol-dialog').addEventListener('close', () => {
   if (symbolArea?.isConnected && document.activeElement !== symbolArea) symbolArea.focus({ preventScroll: true });
 });
 
+/** Relativní jas barvy (0–1) pro porovnání kontrastu. */
+function luminance([r, g, b]) {
+  const ch = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+}
+
+/** Co říct pod QR kódem: co do něj napsat, jestli ho telefon přečte, jak je velký. */
+function qrHint(t) {
+  if (!t.text.trim()) return ['Napiš odkaz (třeba na Discord nebo webovou mapu serveru) nebo krátký text. Telefon ho z mapy ve hře přečte fotoaparátem.', false];
+  const q = qrOf(t.text);
+  if (!q) return ['Tolik textu se do QR kódu nevejde, zkrať ho.', true];
+  const dark = luminance(colorOfByte(inMode(t.color)).rgb), light = luminance(colorOfByte(inMode(t.effectColor)).rgb);
+  if (dark >= light) return ['Tmavé čtverečky jsou světlejší než pozadí, takový kód některé telefony nepřečtou. Prohoď barvy.', true];
+  if ((light + 0.05) / (dark + 0.05) < 3) return ['Barvy jsou si moc podobné, telefon kód nemusí přečíst. Vyber tmavší a světlejší.', true];
+  const px = (q.size + 2 * QR_QUIET) * t.size;
+  const small = t.size === 1 ? ' Čtverečky po bodu jsou drobné: telefon kód přečte, když bude mapa na obrazovce velká (třeba v ruce).' : '';
+  return [`Na mapě zabere ${px} × ${px} bodů i se světlým okrajem (${q.size} × ${q.size} čtverečků), přečte se, i když bude až ${QR_RECOVERY[q.ecl]} % kódu zakryto.${small}`, Boolean(small)];
+}
+
 function syncMissing(card, t) {
-  const miss = t.font === 'pixel' ? missingChars(t.text) : [];
   const p = $('.text-warn', card);
+  if (t.font === 'qr') {
+    const [msg, warn] = qrHint(t);
+    p.hidden = false;
+    p.textContent = msg;
+    p.classList.toggle('warn', warn);
+    return;
+  }
+  const miss = t.font === 'pixel' ? missingChars(t.text) : [];
   p.hidden = !miss.length;
   if (miss.length) {
     p.textContent = miss.length === 1
@@ -3570,7 +3650,7 @@ function syncMissing(card, t) {
 }
 
 function syncAlign(card, t) {
-  $('.align-row', card).hidden = !t.text.includes('\n');
+  $('.align-row', card).hidden = t.font === 'qr' || !t.text.includes('\n');
   $$('[data-align]', card).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.align === t.align)));
 }
 
@@ -3580,6 +3660,7 @@ function renderTextCards() {
   // nad limit by se nápisy po uložení ztratily: přidat a kopírovat jde, jen dokud je místo
   const full = state.texts.length >= MAX_TEXTS;
   $('#add-text').disabled = full;
+  $('#add-qr').disabled = full;
   $('#add-text').textContent = full ? `Víc nápisů se nevejde (nejvýš ${MAX_TEXTS})` : '+ Přidat nápis';
   for (const b of $$('#texts [data-act="copy"]')) b.disabled = full;
 }
@@ -3597,6 +3678,10 @@ function roomForText() {
 
 /** Kam nápis sahá i s obrysem, stínem nebo podkladem (x1, y1 už za ním). */
 function reachOf(t, ext) {
+  if (t.font === 'qr') {
+    const q = textPad(t);
+    return { x0: ext.x0 - q, y0: ext.y0 - q, x1: ext.x1 + q, y1: ext.y1 + q };
+  }
   const s = t.effectSize ?? 1;
   const b = Math.max(1, s) + 1;
   const [l, r, u, d] = t.effect === 'outline' ? [s, s, s, s] : t.effect === 'shadow' ? [0, s, 0, s] : t.effect === 'box' ? [b, b, b, b] : [0, 0, 0, 0];
@@ -3632,6 +3717,35 @@ function wrapMiddle(text) {
   return lines.join('\n');
 }
 
+/** Překrývá se obdélník e (i s okraji) s některým nápisem kromě nápisu skip? */
+function clashes(e, skip) {
+  return state.texts.some((o, j) => {
+    const oe = j !== skip && result?.exts?.[j];
+    if (!oe) return false;
+    const r = reachOf(o, oe);
+    return r.x0 < e.x1 && r.x1 > e.x0 && r.y0 < e.y1 && r.y1 > e.y0;
+  });
+}
+
+/**
+ * Kopie nápisu i: pod něj, nad něj, vpravo nebo vlevo, kam se celá vejde i s okrajem a nic nepřekryje
+ * (QR kód přes jiný by oba pokazil). Když takové místo není, pod původní nebo nad něj jako dřív.
+ */
+function copySpot(t, i) {
+  const ext = result?.exts?.[i];
+  if (!ext) return { ...t, y: Math.min(0.95, t.y + 0.12) };
+  const { W, H } = result;
+  const e = reachOf(t, ext);
+  const w = e.x1 - e.x0 + 2, h = e.y1 - e.y0 + 2;
+  for (const [dx, dy] of [[0, h], [0, -h], [w, 0], [-w, 0]]) {
+    const c = { x0: e.x0 + dx, y0: e.y0 + dy, x1: e.x1 + dx, y1: e.y1 + dy };
+    if (c.x0 < 0 || c.y0 < 0 || c.x1 > W || c.y1 > H || clashes(c, -1)) continue;
+    return { ...t, x: t.x + dx / W, y: t.y + dy / H };
+  }
+  const dy = h / H;
+  return { ...t, y: t.y + dy <= 0.95 ? t.y + dy : Math.max(0.05, t.y - dy) };
+}
+
 /** Nápis i na dva řádky: kopie posunutá na mapu, jen když se tak vejde a nepřekryje jiný nápis. */
 function wrapped(t, i, W, H) {
   const text = wrapMiddle(t.text);
@@ -3640,14 +3754,7 @@ function wrapped(t, i, W, H) {
   moveInside(w, W, H);
   const ext = textMask(w, W, H)?.ext;
   if (!ext || fitIssue(w, ext, W, H)) return null;
-  const e = reachOf(w, ext);
-  const clash = state.texts.some((o, j) => {
-    const oe = j !== i && result?.exts?.[j];
-    if (!oe) return false;
-    const r = reachOf(o, oe);
-    return r.x0 < e.x1 && r.x1 > e.x0 && r.y0 < e.y1 && r.y1 > e.y0;
-  });
-  return clash ? null : w;
+  return clashes(reachOf(w, ext), i) ? null : w;
 }
 
 /** Posune nápis, ať je celý na mapě (když se tam rozměrem vejde). */
@@ -3665,7 +3772,7 @@ function fitSize(t, W, H) {
   const fits = (s) => {
     const ext = textMask({ ...t, size: s }, W, H)?.ext;
     if (!ext) return true;
-    const e = reachOf(t, ext);
+    const e = reachOf({ ...t, size: s }, ext);
     return e.x1 - e.x0 <= W && e.y1 - e.y0 <= H;
   };
   const ext = textMask(t, W, H)?.ext;
@@ -3697,13 +3804,18 @@ function syncFit() {
     const live = $('.fit-live', card);
     if (!issue) { live.textContent = ''; return; }
     const canShrink = issue.kind !== 'out' && t.size > FONTS[t.font].min;
-    const canWrap = issue.kind === 'wide' && Boolean(wrapped(t, i, result.W, result.H));
+    const qr = t.font === 'qr';
+    const canWrap = !qr && issue.kind === 'wide' && Boolean(wrapped(t, i, result.W, result.H));
     $('[data-act="fit-size"]', box).hidden = !canShrink;
     $('[data-act="fit-wrap"]', box).hidden = !canWrap;
     $('[data-act="fit-move"]', box).hidden = issue.kind !== 'out';
     // když už opravit nejde (nejmenší písmo, bez mezery), aspoň co s tím
     const stuck = issue.kind !== 'out' && !canShrink && !canWrap;
-    const msg = issue.kind === 'wide' ? `Nápis je širší než ${map}, kraje se uříznou.${stuck ? ' Zkrať ho, nebo přidej mapu na šířku v části Velikost.' : ''}`
+    const onto = many ? 'mapy' : 'mapu';
+    const msg = qr ? (gone ? `QR kód je celý mimo ${onto}, nebude vidět.`
+      : issue.kind === 'out' ? `Kus QR kódu je mimo ${onto} a uřízne se, telefon ho pak nepřečte.`
+        : `QR kód se na ${onto} nevejde, kraje se uříznou a telefon ho nepřečte.${stuck ? ' Zkrať text, nebo přidej mapy v části Velikost.' : ''}`)
+      : issue.kind === 'wide' ? `Nápis je širší než ${map}, kraje se uříznou.${stuck ? ' Zkrať ho, nebo přidej mapu na šířku v části Velikost.' : ''}`
       : issue.kind === 'tall' ? `Nápis je vyšší než ${map}, kus se uřízne.${stuck ? ' Zkrať ho, nebo přidej mapu na výšku v části Velikost.' : ''}`
         : gone ? `Nápis je celý mimo ${many ? 'mapy' : 'mapu'}, nebude vidět.` : `Kus nápisu je mimo ${many ? 'mapy' : 'mapu'} a uřízne se.`;
     $('p', box).textContent = msg;
@@ -3734,6 +3846,7 @@ $('#texts').addEventListener('input', (e) => {
   if (k === 'size') {
     t.size = Number(e.target.value);
     showSize(e.target, t);
+    if (t.font === 'qr') syncMissing(e.target.closest('.text-card'), t);
   }
   requestRender();
   changed();
@@ -3788,7 +3901,9 @@ $('#texts').addEventListener('click', (e) => {
     const was = t[pick];
     const wasFill = t.fill, wasColor2 = t.color2;
     const letters = pick === 'color';
-    const title = letters ? 'Barva písmen' : { box: 'Barva podkladu', shadow: 'Barva stínu' }[t.effect] ?? 'Barva obrysu';
+    const qr = t.font === 'qr';
+    const title = qr ? (letters ? 'Barva tmavých čtverečků' : 'Barva světlých čtverečků a okraje')
+      : letters ? 'Barva písmen' : { box: 'Barva podkladu', shadow: 'Barva stínu' }[t.effect] ?? 'Barva obrysu';
     // písmena můžou být i duhová; barva zůstane schovaná pro návrat z duhy
     const set = (b) => {
       if (b === RAINBOW) { t[pick] = was; t.color2 = wasColor2; t.fill = RAINBOW; }
@@ -3801,7 +3916,7 @@ $('#texts').addEventListener('click', (e) => {
       renderTextCards();
       requestRender();
       changed();
-    }, { rainbow: letters, gradients: letters, preview: (b) => { if (b === null) { t[pick] = was; t.fill = wasFill; t.color2 = wasColor2; } else set(b); requestRender(); } });
+    }, { rainbow: letters && !qr, gradients: letters && !qr, preview: (b) => { if (b === null) { t[pick] = was; t.fill = wasFill; t.color2 = wasColor2; } else set(b); requestRender(); } });
   } else if (es) {
     t.effectSize = Math.min(6, Math.max(1, t.effectSize + Number(es)));
     e.target.closest('.stepper').querySelector('output').textContent = String(t.effectSize);
@@ -3835,11 +3950,7 @@ $('#texts').addEventListener('click', (e) => {
     if (e.detail === 0) $('textarea', card)?.focus({ preventScroll: true });
   } else if (act === 'copy') {
     if (!roomForText()) return;
-    // kopie pod původní nápis (o jeho výšku), když dole není místo, tak nad něj
-    const box = result?.boxes?.[i];
-    const dy = box ? (box.y1 - box.y0 + 4) / result.H : 0.12;
-    const y = t.y + dy <= 0.95 ? t.y + dy : Math.max(0.05, t.y - dy);
-    state.texts.splice(i + 1, 0, { ...t, y });
+    state.texts.splice(i + 1, 0, copySpot(t, i));
     selected = i + 1;
     renderTextCards();
     requestRender();
@@ -3854,6 +3965,16 @@ $('#texts').addEventListener('click', (e) => {
     requestRender();
     changed();
   }
+});
+
+$('#add-qr').addEventListener('click', () => {
+  if (!roomForText()) return;
+  state.texts.push(newQr());
+  selected = state.texts.length - 1;
+  renderTextCards();
+  requestRender();
+  changed();
+  $(`.text-card[data-i="${selected}"] textarea`)?.focus();
 });
 
 $('#add-text').addEventListener('click', () => {

@@ -17,6 +17,7 @@ const CORE = [
   'js/palette.js',
   'js/pixelfont.js',
   'js/projects.js',
+  'js/qr.js',
   'js/skin.js',
   'js/sample.js',
   'js/stickers.js',
