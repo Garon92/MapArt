@@ -104,6 +104,8 @@ html { scroll-padding-top: calc(var(--header) + 8px); } /* prvek, na který se s
 .drop-inner img { image-rendering: pixelated; }
 .drop-inner p { color: var(--muted); margin: 8px 0; }
 .drop-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin: 18px 0 10px; }
+.drop-inner .sample-row { margin: 4px 0 10px; font-size: 14px; }
+.sample-row .link-btn { font-size: 14px; }
 .small { font-size: 13px; }
 .drop-inner { max-width: 640px; }
 .templates-title { margin: 26px 0 10px; font-size: 15px; font-weight: 750; color: var(--muted); }

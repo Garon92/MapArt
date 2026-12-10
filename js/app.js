@@ -7,6 +7,7 @@ import { pixelTextMask, missingChars, glyph, SYMBOL_GROUPS, LINE, CAP } from './
 import { LAYER, encodeLayer, decodeLayer, line, region, ellipse, rectOutline, constrain } from './paint.js';
 import { STICKERS, STICKER_SIZE } from './stickers.js';
 import { frontView, looksSlim, findSkin } from './skin.js';
+import { sampleLandscape } from './sample.js';
 import * as store from './store.js';
 import * as projects from './projects.js';
 
@@ -2464,7 +2465,8 @@ new ResizeObserver(() => { if (autoView) layoutView(); else if (view === 'frames
 // ---------- historie (zpět / znovu) ----------
 let past = [];
 let future = [];
-let fromTemplate = false; // mapa je čerstvě ze šablony (viz untouchedTemplate)
+let fromStart = ''; // mapa je čerstvě ze šablony ('template') nebo z ukázky ('sample'), viz untouchedStart
+const SAMPLE_NAME = 'Ukázková krajina.jpg'; // jméno obrázku z ukázky (openSample)
 let snap = null;
 let commitTimer = 0;
 let saveTimer = 0;
@@ -2474,7 +2476,7 @@ function snapshot() {
 }
 
 function resetHistory() {
-  fromTemplate = false;
+  fromStart = '';
   past = [];
   future = [];
   snap = snapshot();
@@ -2532,9 +2534,11 @@ function askPersist() {
 
 // ---------- rozdělané mapy ----------
 let archiveTimer = 0;
-// Mapa ze šablony, na kterou se ještě nesáhlo, se do Rozdělaných neukládá: stejná jde jedním klepnutím
-// otevřít znovu a seznam by se plnil nezměněnými přáními a prázdnými kresbami „Bez názvu“.
-const untouchedTemplate = () => fromTemplate && !source && !past.length && snapshot() === snap;
+// Mapa ze šablony nebo ukázka, na kterou se ještě nesáhlo, se do Rozdělaných neukládá: stejná jde
+// jedním klepnutím otevřít znovu a seznam by se plnil nezměněnými přáními, prázdnými kresbami „Bez názvu“
+// a ukázkovými krajinami.
+const untouchedStart = () => (fromStart === 'sample' ? source?.name === SAMPLE_NAME : fromStart === 'template' && !source)
+  && !past.length && snapshot() === snap;
 function scheduleArchive() {
   clearTimeout(archiveTimer);
   archiveTimer = setTimeout(archiveNow, 1200);
@@ -2544,7 +2548,7 @@ function scheduleArchive() {
 async function archiveNow() {
   clearTimeout(archiveTimer);
   if ($('#viewer').hidden) return;
-  if (untouchedTemplate()) { await projects.remove(projectId); return; } // i ta, co se uložila se změnou a pak vrátila
+  if (untouchedStart()) { await projects.remove(projectId); return; } // i ta, co se uložila se změnou a pak vrátila
   const id = projectId;
   const data = { state: snapshot(), source: source ? { url: source.url, name: source.name } : null };
   await fresh();
@@ -4721,7 +4725,7 @@ $('#share-png').addEventListener('click', async () => {
 /** Co je rozdělané, ať jde otevření jiného souboru vrátit. */
 function stash() {
   commit();
-  return $('#viewer').hidden ? null : { state: snapshot(), source, projectId, fromTemplate };
+  return $('#viewer').hidden ? null : { state: snapshot(), source, projectId, fromStart };
 }
 
 function unstash(prev) {
@@ -4737,7 +4741,7 @@ function unstash(prev) {
   syncPanel();
   render();
   resetHistory();
-  fromTemplate = Boolean(prev.fromTemplate);
+  fromStart = prev.fromStart || '';
 }
 
 const undoAction = (prev) => (prev ? { action: { label: 'Vrátit', run: () => unstash(prev) } } : {});
@@ -4907,6 +4911,27 @@ const nextPaint = () => Promise.race([
 ]);
 
 $('#pick-btn').addEventListener('click', () => $('#file-image').click());
+
+// Ukázka pro toho, kdo nemá obrázek po ruce: krajinu nakreslí kód (sample.js), nic se nestahuje.
+// Na 2 × 2 mapách je z ní vidět, co s fotkou udělají barvy map a rozptyl.
+async function openSample() {
+  opened = true;
+  const url = sampleLandscape().toDataURL('image/jpeg', 0.9);
+  await setSource(url, SAMPLE_NAME, url.length);
+  setState({ ...defaults(), columns: 2, rows: 2 });
+  selected = -1;
+  autoView = true;
+  showEditor();
+  syncPanel();
+  render();
+  resetHistory();
+  fromStart = 'sample';
+  saveNow();
+  toast(`Ukázková krajina na 2 × 2 mapách. Vyzkoušej si úpravy, třeba Sytost v části Barvy nebo jiný Rozptyl barev. Vlastní obrázek dáš místo ní tlačítkem Vybrat jiný obrázek.`);
+}
+$('#sample-btn').addEventListener('click', () => {
+  openSample().catch((err) => toast(openError(err), { error: true }));
+});
 $('#image-btn').addEventListener('click', () => $('#file-image').click());
 $('#open-btn').addEventListener('click', () => $('#file-project').click());
 for (const id of ['#file-image', '#file-project']) {
@@ -5370,7 +5395,7 @@ function startTemplate(tpl) {
   syncPanel();
   render();
   resetHistory();
-  fromTemplate = true;
+  fromStart = 'template';
   saveNow();
   if (tpl.draw) {
     // velké body 8 × 8: na jednu mapu 16 × 16 políček a na telefonu se dobře trefují prstem
@@ -5396,7 +5421,7 @@ function startTemplate(tpl) {
 }
 
 $('#new-btn').addEventListener('click', async () => {
-  const kept = !untouchedTemplate();
+  const kept = !untouchedStart();
   const prev = stash();
   await archiveNow();
   clearTimeout(saveTimer);
