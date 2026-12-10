@@ -321,7 +321,8 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 
 /* Použité barvy */
 .list-seg { margin: 0 0 2px; }
-.list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 2px; }
+/* tlačítko pod přepínačem vlevo: vpravo nahoře by ho v telefonu zakryl náhled v rohu */
+.list-head { display: grid; justify-items: start; gap: 8px; margin: 0 0 2px; }
 .list-head .list-seg { margin: 0; }
 #view.finding, #view.finding.dragging { cursor: crosshair; }
 .color-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; max-height: 420px; overflow: auto; }
@@ -332,6 +333,12 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 .color-row[aria-expanded='true'] { background: var(--hover); box-shadow: inset 3px 0 0 var(--accent); }
 .color-row .to { flex: none; margin: 0 -4px; color: var(--muted); font-size: 12px; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 6px 8px 32px; }
+/* prst: vyšší řádky barev a seznam bez vlastního posuvníku (vnořené posouvání v telefonu zlobí) */
+@media (pointer: coarse) {
+  .color-list { max-height: none; overflow: visible; }
+  .color-row { min-height: 40px; padding: 6px 8px; }
+  .row-actions .btn { min-height: 38px; }
+}
 .color-list .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .color-list .what small { color: var(--muted); }
 .color-list .n { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
