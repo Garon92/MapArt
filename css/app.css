@@ -191,6 +191,8 @@ button { cursor: pointer; }
 #overlay .tile-on { fill: none; stroke: #fff; stroke-width: 3px; vector-effect: non-scaling-stroke; }
 #overlay .ruler-b { stroke: rgb(0 0 0 / .55); stroke-width: 3px; vector-effect: non-scaling-stroke; }
 #overlay .ruler-w { stroke: #fff; stroke-width: 1.5px; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+#overlay .snap-b { stroke: rgb(0 0 0 / .5); stroke-width: 4px; vector-effect: non-scaling-stroke; } /* vodicí čára přichyceného nápisu */
+#overlay .snap { stroke: #ff4fd8; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
 #overlay .split-b { stroke: rgb(0 0 0 / .45); stroke-width: 4px; vector-effect: non-scaling-stroke; }
 #overlay .split-w { stroke: #fff; stroke-width: 2px; vector-effect: non-scaling-stroke; }
 #overlay .split-knob { fill: #fff; stroke: rgb(0 0 0 / .4); stroke-width: 1.5; }

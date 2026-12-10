@@ -1276,6 +1276,7 @@ function drawOverlay(cw, ch) {
     if (x * viewScale > 90) parts.push(tag('Předloha', true));
     if ((result.W - x) * viewScale > 70) parts.push(tag('Mapa', false));
   }
+  parts.push('<g id="snap-guide" style="display:none"><line class="snap-b"/><line class="snap"/><line class="snap-b"/><line class="snap"/></g>');
   const box = selected >= 0 ? result.boxes[selected] : null;
   if (box && view !== 'frames' && view !== 'compare') {
     const p = 2 * k;
@@ -1285,6 +1286,7 @@ function drawOverlay(cw, ch) {
   parts.push('<g id="line-preview" style="display:none"><line class="ruler-b"/><line class="ruler-w"/></g>');
   parts.push('<rect id="brush" class="brush" x="0" y="0" width="1" height="1" style="display:none"/>');
   svg.innerHTML = parts.join('');
+  drawSnap();
   updateBrush();
   const grid = $('#pixel-grid');
   const showGrid = tool !== 'move' && viewScale >= 6;
@@ -1596,13 +1598,50 @@ viewCanvas.addEventListener('pointermove', (e) => {
     const t = state.texts[drag.i];
     t.x = drag.x + dx / result.W;
     t.y = drag.y + dy / result.H;
-    if (Math.abs(t.x - 0.5) * result.W * viewScale < 6) t.x = 0.5; // přichytit na střed
+    // přichytit na střed (celého obrázku nebo jedné mapy), s Altem ne; prst je méně přesný než myš
+    const tol = e.pointerType === 'mouse' ? 6 : 10;
+    const sx = e.altKey ? null : snapTo(t.x, state.columns, result.W, tol);
+    const sy = e.altKey ? null : snapTo(t.y, state.rows, result.H, tol);
+    if (sx !== null) t.x = sx;
+    if (sy !== null) t.y = sy;
+    snapGuide = sx !== null || sy !== null ? { x: sx, y: sy } : null;
+    drawSnap();
   } else {
     state.offsetX = drag.x + dx / result.W;
     state.offsetY = drag.y + dy / result.H;
   }
   requestRender();
 });
+
+// Přichytávání nápisu: na střed obrázku a u víc map i na střed každé mapy. Vodicí čára ukáže, kam.
+let snapGuide = null; // { x, y }: přichycená poloha (0–1) nebo null
+function snapTo(v, n, size, tol) {
+  let best = null, dist = Infinity;
+  for (let i = -1; i < n; i++) {
+    const at = i < 0 ? 0.5 : (i + 0.5) / n;
+    const d = Math.abs(v - at) * size * viewScale;
+    if (d < tol && d < dist) { dist = d; best = at; }
+  }
+  return best;
+}
+
+/** Vodicí čáry přichyceného nápisu; při tažení se mění hned, bez překreslení celé vrstvy nad náhledem. */
+function drawSnap() {
+  const g = document.getElementById('snap-guide');
+  if (!g) return;
+  const on = snapGuide && drag?.kind === 'text' && view !== 'frames' && view !== 'compare';
+  g.style.display = on ? '' : 'none';
+  if (!on) return;
+  const { x, y } = snapGuide, [xb, xw, yb, yw] = g.children;
+  for (const l of [xb, xw]) {
+    l.style.display = x === null ? 'none' : '';
+    if (x !== null) for (const [a, v] of [['x1', x * result.W], ['x2', x * result.W], ['y1', 0], ['y2', result.H]]) l.setAttribute(a, v);
+  }
+  for (const l of [yb, yw]) {
+    l.style.display = y === null ? 'none' : '';
+    if (y !== null) for (const [a, v] of [['x1', 0], ['x2', result.W], ['y1', y * result.H], ['y2', y * result.H]]) l.setAttribute(a, v);
+  }
+}
 
 function endPointer(e) {
   pointers.delete(e.pointerId);
@@ -1616,6 +1655,7 @@ function endPointer(e) {
   if (drag) {
     const moved = drag.kind !== 'split';
     drag = null;
+    snapGuide = null;
     viewCanvas.classList.remove('dragging');
     if (moved) changed();
     if (result) layoutView(); // tlačítko Přepsat se při tažení schová
@@ -3957,6 +3997,7 @@ $$('#skin-dialog [data-close]').forEach((b) => b.addEventListener('click', () =>
 const MAC = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || navigator.platform || '');
 if (MAC) $$('kbd[data-mod]').forEach((k) => { k.textContent = '⌘'; });
 if (MAC) $$('kbd[data-del]').forEach((k) => { k.textContent = '⌫'; k.title = 'Delete'; });
+if (MAC) $$('kbd[data-alt]').forEach((k) => { k.textContent = '⌥'; k.title = 'Option'; });
 function openHelp() {
   if (document.querySelector('dialog[open]')) return;
   $('#help-dialog').showModal();
