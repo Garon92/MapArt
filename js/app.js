@@ -6680,11 +6680,27 @@ function toast(message, { error = false, action = null } = {}) {
 }
 
 // ---------- vzhled ----------
+// Bez vlastní volby vzhled sleduje systém, i za běhu (telefon večer sám přepne na tmavý).
+// Přepnutí na stejný vzhled, jaký má systém, volbu zase zruší. Na začátku ho nastaví index.html.
+const darkScheme = matchMedia('(prefers-color-scheme: dark)');
+const systemTheme = () => (darkScheme.matches ? 'dark' : 'light');
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  $('meta[name=theme-color]').content = theme === 'dark' ? '#15171a' : '#eef0e6';
+  if ($('#guide-dialog').open && guide) guideDraw(); // mřížka postupu má barvy vzhledu nakreslené
+}
 $('#theme-toggle').addEventListener('click', () => {
   const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = theme;
-  try { localStorage.setItem('mapart:theme', theme); } catch { /* bez úložiště */ }
-  $('meta[name=theme-color]').content = theme === 'dark' ? '#15171a' : '#eef0e6';
+  applyTheme(theme);
+  try {
+    if (theme === systemTheme()) localStorage.removeItem('mapart:theme');
+    else localStorage.setItem('mapart:theme', theme);
+  } catch { /* bez úložiště */ }
+});
+darkScheme.addEventListener('change', () => {
+  let saved = null;
+  try { saved = localStorage.getItem('mapart:theme'); } catch { /* bez úložiště */ }
+  if (saved !== 'dark' && saved !== 'light') applyTheme(systemTheme());
 });
 
 // ---------- start ----------

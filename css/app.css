@@ -340,6 +340,8 @@ input[type='range'] { display: block; width: 100%; margin: 6px 0 0; accent-color
 .swatch.inline { width: 13px; height: 13px; border-radius: 3px; vertical-align: -2px; }
 .swatch.none { background: repeating-linear-gradient(45deg, var(--check-a) 0 4px, var(--check-b) 4px 8px); }
 .swatch.sticker { width: 16px; height: 16px; margin: 1px; border: 0; border-radius: 0; image-rendering: pixelated; } /* bod nálepky = bod obrazovky */
+/* v tmavém vzhledu světlý okraj: černá a tmavé barvy by jinak splynuly s tlačítkem a nebylo by vidět, jakou barvu nápis má */
+:root[data-theme='dark'] .swatch, :root[data-theme='dark'] .picker-grid button:not(.sticker) { border-color: rgb(255 255 255 / .38); }
 /* Barva / Nálepka: obě slova na jednom místě, tlačítko má pořád šířku delšího, ať lišta při přepnutí nástroje neposkočí */
 .swap-label { display: inline-grid; }
 .swap-label > span { grid-area: 1 / 1; }
