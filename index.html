@@ -171,6 +171,9 @@
             <button type="button" data-tool="eraser" aria-pressed="false" title="Guma: vrátí body z obrázku (E)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l9.6-9.6a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L11 21"/><path d="M22 21H7M5 11l9 9"/></svg><span>Guma</span></button>
             <button type="button" data-tool="fill" aria-pressed="false" title="Výplň: přebarví souvislou plochu jedné barvy (G)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2a2 2 0 0 0 2.8 0z"/><path d="m5 2 5 5M2 13h15M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4"/></svg><span>Výplň</span></button>
             <button type="button" data-tool="picker" aria-pressed="false" title="Kapátko: vezme barvu z náhledu (I)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3z"/></svg><span>Kapátko</span></button>
+            <button type="button" data-tool="line" aria-pressed="false" title="Čára: táhni od začátku ke konci, se Shiftem vodorovně, svisle nebo šikmo (L)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.6 17.4 17.4 6.6"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/></svg><span>Čára</span></button>
+            <button type="button" data-tool="rect" aria-pressed="false" title="Obdélník: táhni od rohu k rohu, se Shiftem čtverec (O)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="1.5"/></svg><span>Obdélník</span></button>
+            <button type="button" data-tool="ellipse" aria-pressed="false" title="Kruh: táhni od rohu k rohu, se Shiftem přesný kruh (K)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/></svg><span>Kruh</span></button>
           </div>
           <div class="paint-opts" id="paint-opts" hidden>
             <button class="swatch-btn" type="button" id="paint-color" title="Barva tužky a výplně"><span class="swatch" id="paint-swatch"></span>Barva</button>
@@ -509,6 +512,7 @@
         <tbody>
           <tr><th colspan="2" scope="colgroup">Úpravy v náhledu</th></tr>
           <tr><td><kbd>V</kbd> <kbd>B</kbd> <kbd>E</kbd> <kbd>G</kbd> <kbd>I</kbd></td><td>Posun, tužka, guma, výplň, kapátko</td></tr>
+          <tr><td><kbd>L</kbd> <kbd>O</kbd> <kbd>K</kbd></td><td>Čára, obdélník, kruh: táhni od rohu k rohu, se <kbd>Shift</kbd> rovná čára, čtverec nebo přesný kruh, <kbd>Esc</kbd> tvar zruší</td></tr>
           <tr><td><kbd>F</kbd></td><td>Najít barvu kliknutím do obrázku (Použité barvy)</td></tr>
           <tr><td><kbd>Shift</kbd> + klik</td><td>Rovná čára tužkou nebo gumou od posledního bodu</td></tr>
           <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Menší a větší štětec</td></tr>

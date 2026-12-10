@@ -51,6 +51,50 @@ export function line(a, b, plot) {
 }
 
 /**
+ * Body elipsy vepsané do obdélníku s rohy a a b (A. Zingl: A Rasterizing Algorithm for Drawing Curves).
+ * Vyjde souměrná a souvislá a dotkne se všech čtyř stran obdélníku, i u sudých rozměrů a tenkých tvarů.
+ */
+export function ellipse(a, b, plot) {
+  let x0 = a.x, y0 = a.y, x1 = b.x, y1 = b.y;
+  let rx = Math.abs(x1 - x0), ry = Math.abs(y1 - y0), odd = ry & 1;
+  let dx = 4 * (1 - rx) * ry * ry, dy = 4 * (odd + 1) * rx * rx;
+  let err = dx + dy + odd * rx * rx;
+  if (x0 > x1) { x0 = x1; x1 += rx; }
+  if (y0 > y1) y0 = y1;
+  y0 += (ry + 1) >> 1;
+  y1 = y0 - odd;
+  const ax = 8 * rx * rx, by = 8 * ry * ry;
+  do {
+    plot(x1, y0); plot(x0, y0); plot(x0, y1); plot(x1, y1);
+    const e2 = 2 * err;
+    if (e2 <= dy) { y0++; y1--; err += dy += ax; }
+    if (e2 >= dx || 2 * err > dy) { x0++; x1--; err += dx += by; }
+  } while (x0 <= x1);
+  while (y0 - y1 <= ry) { // úzká elipsa skončí dřív: dokreslit špičky
+    plot(x0 - 1, y0); plot(x1 + 1, y0++);
+    plot(x0 - 1, y1); plot(x1 + 1, y1--);
+  }
+}
+
+/** Obvod obdélníku s rohy a a b, každý bod jednou. */
+export function rectOutline(a, b, plot) {
+  const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+  for (let x = x0; x <= x1; x++) { plot(x, y0); if (y1 > y0) plot(x, y1); }
+  for (let y = y0 + 1; y < y1; y++) { plot(x0, y); if (x1 > x0) plot(x1, y); }
+}
+
+/** Shift u tvaru: čára vodorovně, svisle nebo úhlopříčně, obdélník a kruh do čtverce. Vrací nový konec. */
+export function constrain(kind, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  if (kind === 'line') {
+    if (Math.abs(dx) > 2 * Math.abs(dy)) return { x: b.x, y: a.y };
+    if (Math.abs(dy) > 2 * Math.abs(dx)) return { x: a.x, y: b.y };
+  }
+  const s = Math.max(Math.abs(dx), Math.abs(dy));
+  return { x: a.x + (dx < 0 ? -s : s), y: a.y + (dy < 0 ? -s : s) };
+}
+
+/**
  * Souvislá plocha stejné barvy kolem bodu x, y (sousedé nahoře, dole, vlevo, vpravo).
  * @returns {Int32Array} indexy bodů v obrázku šířky W
  */

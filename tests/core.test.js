@@ -240,6 +240,42 @@ test('kreslení: vrstva jde uložit do běhů a zpět beze ztráty', async () =>
   assert.deepEqual(back, layer);
 });
 
+test('tvary: elipsa je souměrná, souvislá a dotkne se stran, obdélník má obvod bez zdvojení', async () => {
+  const { ellipse, rectOutline, constrain } = await import('../js/paint.js');
+  for (let w = 1; w <= 20; w++) {
+    for (let h = 1; h <= 20; h++) {
+      const S = new Set();
+      // rohy v obráceném pořadí: tažení zprava doleva nahoru musí dát stejný tvar
+      ellipse({ x: w + 2, y: h + 2 }, { x: 3, y: 3 }, (x, y) => S.add(`${x - 3},${y - 3}`));
+      const pts = [...S].map((k) => k.split(',').map(Number));
+      const has = (x, y) => S.has(`${x},${y}`);
+      assert.ok(pts.every(([x, y]) => x >= 0 && y >= 0 && x < w && y < h), `${w}×${h} uvnitř obdélníku`);
+      assert.ok(pts.every(([x, y]) => has(w - 1 - x, y) && has(x, h - 1 - y)), `${w}×${h} souměrná`);
+      assert.ok(has(0, Math.floor((h - 1) / 2)) && has(w - 1, Math.floor((h - 1) / 2)) && has(Math.floor((w - 1) / 2), 0) && has(Math.floor((w - 1) / 2), h - 1), `${w}×${h} dotkne se stran`);
+      const seen = new Set([pts[0].join(',')]), stack = [pts[0]];
+      while (stack.length) {
+        const [x, y] = stack.pop();
+        for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+          const k = `${x + i},${y + j}`;
+          if (S.has(k) && !seen.has(k)) { seen.add(k); stack.push([x + i, y + j]); }
+        }
+      }
+      assert.equal(seen.size, S.size, `${w}×${h} souvislá`);
+    }
+  }
+  const pts = [];
+  rectOutline({ x: 5, y: 1 }, { x: 1, y: 4 }, (x, y) => pts.push(`${x},${y}`));
+  assert.equal(pts.length, 2 * 5 + 2 * 4 - 4);
+  assert.equal(new Set(pts).size, pts.length);
+  const one = [];
+  rectOutline({ x: 2, y: 2 }, { x: 2, y: 2 }, (x, y) => one.push(`${x},${y}`));
+  assert.deepEqual(one, ['2,2']);
+  assert.deepEqual(constrain('line', { x: 0, y: 0 }, { x: 9, y: 2 }), { x: 9, y: 0 });
+  assert.deepEqual(constrain('line', { x: 0, y: 0 }, { x: -1, y: 7 }), { x: 0, y: 7 });
+  assert.deepEqual(constrain('line', { x: 0, y: 0 }, { x: 5, y: -4 }), { x: 5, y: -5 });
+  assert.deepEqual(constrain('ellipse', { x: 4, y: 4 }, { x: 1, y: 10 }), { x: -2, y: 10 });
+});
+
 test('kreslení: čára nemá mezery a výplň zůstane uvnitř své barvy', async () => {
   const { line, region } = await import('../js/paint.js');
   const pts = [];
