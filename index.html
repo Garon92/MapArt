@@ -329,9 +329,12 @@
 
       <details id="colors-section">
         <summary>Použité barvy <span class="count" id="colors-count"></span></summary>
-        <div class="seg list-seg" role="group" aria-label="Co vypsat">
-          <button type="button" data-list="colors" aria-pressed="true">Barvy</button>
-          <button type="button" data-list="blocks" aria-pressed="false">Bloky na stavbu</button>
+        <div class="list-head">
+          <div class="seg list-seg" role="group" aria-label="Co vypsat">
+            <button type="button" data-list="colors" aria-pressed="true">Barvy</button>
+            <button type="button" data-list="blocks" aria-pressed="false">Bloky na stavbu</button>
+          </div>
+          <button class="btn small" type="button" id="color-find" aria-pressed="false" title="Pak klikni do náhledu na barvu a seznam ji otevře"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3z"/></svg>Najít v obrázku</button>
         </div>
         <p class="hint" id="colors-hint"></p>
         <button class="btn small" type="button" id="exclude-reset" hidden></button>
@@ -437,7 +440,7 @@
         <li>Rozptyl barev pomáhá fotkám. Kresbám, pixel artu a nápisům spíš škodí. Kresbu nebo logo aplikace pozná a rozptyl jim vypne sama.</li>
         <li>Který rozptyl vybrat, ukáže tlačítko <em>Porovnat</em>: stejný kousek obrázku se všemi druhy vedle sebe.</li>
         <li>Jednotlivé body opravíš <em>tužkou</em> nad náhledem, barvu z mapy vezmeš <em>kapátkem</em>.</li>
-        <li>Barva, která v obrázku nesedí? Najdi ji v části <em>Použité barvy</em> a po kliknutí ji vyřaď (obrázek si najde nejbližší jinou), nebo ji nahraď barvou, kterou vybereš, třeba modrou oblohu za tyrkysovou.</li>
+        <li>Barva, která v obrázku nesedí? Najdi ji v části <em>Použité barvy</em> (tlačítko <em>Najít v obrázku</em> ji najde kliknutím přímo do obrázku) a po kliknutí ji vyřaď (obrázek si najde nejbližší jinou), nebo ji nahraď barvou, kterou vybereš, třeba modrou oblohu za tyrkysovou.</li>
       </ul>
       <h4>Nápisy</h4>
       <ul class="help-tips">

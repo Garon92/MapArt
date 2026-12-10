@@ -321,6 +321,9 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 
 /* Použité barvy */
 .list-seg { margin: 0 0 2px; }
+.list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 2px; }
+.list-head .list-seg { margin: 0; }
+#view.finding, #view.finding.dragging { cursor: crosshair; }
 .color-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; max-height: 420px; overflow: auto; }
 .color-row, .block-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 6px; border: 0; border-radius: 8px; background: transparent; font-size: 13px; text-align: left; }
 .color-row:hover, .color-row:focus-visible { background: var(--hover); }

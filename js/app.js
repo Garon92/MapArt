@@ -64,6 +64,8 @@ let selected = -1;
 let opened = false;     // uživatel už něco otevřel, uložená práce ho nesmí přepsat
 let highlight = -1;     // barva zvýrazněná v náhledu (najetím na seznam barev)
 let listOpen = -1;      // rozbalená barva v seznamu (je zvýrazněná, dokud se nezavře)
+let finding = false;    // „Najít v obrázku“: klepnutí do náhledu otevře barvu v seznamu
+let findTap = null;     // kde začalo klepnutí při hledání (posunutý prst se nepočítá)
 let listMode = 'colors';
 let projectId = projects.newId(); // pod tímhle se mapa ukládá do seznamu rozdělaných
 
@@ -1293,6 +1295,12 @@ viewCanvas.addEventListener('pointerdown', (e) => {
     viewCanvas.classList.add('dragging');
     return;
   }
+  if (finding) {
+    // barva se vezme až po puštění (klik), ať dva prsty nebo posunutí nic nevyberou
+    e.preventDefault();
+    findTap = pointers.size === 1 ? { x: e.clientX, y: e.clientY } : null;
+    return;
+  }
   if (view === 'compare') {
     drag = { kind: 'split' };
     moveSplit(e);
@@ -1368,6 +1376,10 @@ viewCanvas.addEventListener('pointermove', (e) => {
     hoverPx = q && inside(q) ? q : null;
     shiftDown = e.shiftKey;
     updateBrush();
+    if (finding && e.pointerType === 'mouse') {
+      const b = hoverPx ? result.bytes[hoverPx.y * result.W + hoverPx.x] : -1;
+      setHighlight(b >= 4 ? b : listOpen);
+    }
     return;
   }
   const dx = (e.clientX - drag.sx) / viewScale, dy = (e.clientY - drag.sy) / viewScale;
@@ -1410,7 +1422,16 @@ viewCanvas.addEventListener('pointercancel', endPointer);
 viewCanvas.addEventListener('pointerleave', () => {
   hoverPx = null;
   updateBrush();
+  if (finding) { setHighlight(listOpen); updateInfo(findHint()); return; }
   if (!drag) updateInfo();
+});
+viewCanvas.addEventListener('click', (e) => {
+  if (!finding || !findTap || !result) return;
+  const far = Math.hypot(e.clientX - findTap.x, e.clientY - findTap.y) > 10;
+  findTap = null;
+  if (far) return;
+  const q = pixelAt(e);
+  if (inside(q)) findColorAt(q);
 });
 
 viewCanvas.addEventListener('wheel', (e) => {
@@ -1439,6 +1460,7 @@ viewCanvas.addEventListener('dblclick', (e) => {
 let lastPaintTool = 'pencil';
 
 function setTool(t) {
+  if (t !== 'move') setFinding(false);
   tool = t;
   if (t === 'pencil' || t === 'fill') lastPaintTool = t;
   if (t !== 'move' && (view === 'original' || view === 'compare')) setView('result');
@@ -1549,6 +1571,7 @@ viewCanvas.addEventListener('keydown', (e) => {
 
 // ---------- přepínání náhledu ----------
 function setView(v) {
+  if (v === 'original' || v === 'compare') setFinding(false);
   view = v;
   viewCanvas.dataset.view = v;
   if (v === 'compare' && tool !== 'move') setTool('move');
@@ -1844,7 +1867,8 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'Space' && (e.target === viewCanvas || e.target === document.body)) {
     spaceHeld = true;
     viewCanvas.classList.add('pan');
-  } else if (views[e.key]) setView(views[e.key]);
+  } else if (e.key === 'Escape' && finding) setFinding(false);
+  else if (views[e.key]) setView(views[e.key]);
   else if (tools[key]) setTool(tools[key]);
   else if (e.key === '[' || e.key === ']') {
     brush = Math.min(16, Math.max(1, brush + (e.key === ']' ? 1 : -1)));
@@ -2892,6 +2916,7 @@ function updateColorList() {
   const which = ex.length && rc.length ? 'vyřazené a nahrazené' : ex.length ? 'vyřazené' : 'nahrazené';
   $('#exclude-reset').textContent = `Vrátit ${which} barvy (${ex.length + rc.length})`;
   $$('[data-list]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.list === listMode)));
+  $('#color-find').hidden = listMode !== 'colors';
   const list = $('#color-list');
   if (listMode === 'blocks') {
     const { rows, hint } = blockRows();
@@ -2930,10 +2955,11 @@ for (const d of $$('#panel > details[id]')) {
 }
 
 $('#colors-section').addEventListener('toggle', () => {
-  if (!$('#colors-section').open) { listOpen = -1; setHighlight(-1); }
+  if (!$('#colors-section').open) { setFinding(false); listOpen = -1; setHighlight(-1); }
   updateColorList();
 });
 $$('[data-list]').forEach((b) => b.addEventListener('click', () => {
+  if (b.dataset.list !== 'colors') setFinding(false);
   listMode = b.dataset.list;
   listOpen = -1;
   setHighlight(-1);
@@ -2954,6 +2980,49 @@ const hoverRow = (e) => {
   const row = e.target.closest?.('[data-byte]');
   setHighlight(row ? Number(row.dataset.byte) : listOpen);
 };
+const findHint = () => `${TOUCH ? 'Klepni' : 'Klikni'} do obrázku na barvu, kterou chceš najít v seznamu.`;
+
+function setFinding(on) {
+  if (finding === on) return;
+  finding = on;
+  findTap = null;
+  $('#color-find').setAttribute('aria-pressed', String(on));
+  viewCanvas.classList.toggle('finding', on);
+  if (!on) {
+    setHighlight(listOpen);
+    updateInfo();
+    return;
+  }
+  if (tool !== 'move') setTool('move');
+  if (view === 'original' || view === 'compare') setView('result');
+  if (selected >= 0) select(-1);
+  updateInfo(findHint());
+  toast(findHint());
+  // na telefonu je náhled daleko nad seznamem
+  const r = viewCanvas.getBoundingClientRect();
+  if (r.bottom < 60 || r.top > innerHeight - 60) wrap.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+/** Barva bodu q: otevře ji v seznamu (zvýrazněnou, s nabídkou vyřadit nebo nahradit). */
+function findColorAt(q) {
+  const b = result.bytes[q.y * result.W + q.x];
+  setFinding(false);
+  if (b < 4) {
+    toast('Tady je průhledné místo, žádná barva tu není.');
+    return;
+  }
+  $('#toast').classList.remove('show');
+  listMode = 'colors';
+  $('#colors-section').open = true;
+  listOpen = b;
+  setHighlight(b);
+  updateColorList();
+  // seznam má vlastní posuvník; na telefonu se stránka posune k seznamu
+  $(`#color-list [data-byte="${b}"]`)?.scrollIntoView({ block: TOUCH ? 'center' : 'nearest', behavior: 'smooth' });
+}
+
+$('#color-find').addEventListener('click', () => setFinding(!finding));
+
 function closeColor() {
   const byte = listOpen;
   listOpen = -1;
