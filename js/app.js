@@ -2978,7 +2978,8 @@ function replacedCounts() {
   return out;
 }
 
-function blockRows() {
+/** Bloky za všechny mapy od nejčastějšího ({ c, n }), kolik jich je celkem a kolik bodů má nejtmavší odstín. */
+function blockData() {
   const byId = new Map();
   let total = 0, darkest = 0;
   for (const [byte, n] of result.counts) {
@@ -2987,8 +2988,20 @@ function blockRows() {
     total += n;
     if (c.shade === 3) darkest += n;
   }
-  const rows = [...byId].sort((a, b) => b[1] - a[1]).map(([id, n]) => {
-    const c = colorOfByte(id * 4 + 2);
+  const items = [...byId].sort((a, b) => b[1] - a[1]).map(([id, n]) => ({ c: colorOfByte(id * 4 + 2), n }));
+  return { items, total, darkest };
+}
+
+/** 34 560 -> „20 shulkerů“, 4 320 -> „2,5 shulkeru“; pod půl shulkeru prázdné. */
+function shulkersText(n) {
+  const s = Math.round((n / 1728) * 10) / 10;
+  if (s < 0.5) return '';
+  return Number.isInteger(s) ? `${s} ${plural(s, 'shulker', 'shulkery', 'shulkerů')}` : `${String(s).replace('.', ',')} shulkeru`;
+}
+
+function blockRows() {
+  const { items, total, darkest } = blockData();
+  const rows = items.map(({ c, n }) => {
     const li = document.createElement('li');
     li.className = 'block-row';
     const sw = document.createElement('span');
@@ -3010,19 +3023,44 @@ function blockRows() {
     return li;
   });
   const maps = state.columns * state.rows;
-  const shulkers = Math.round((total / 1728) * 10) / 10;
-  let hint = `Celkem ${fmtN(total)} bloků, to je ${stacks(total)}`;
-  if (shulkers >= 0.5) {
-    hint += Number.isInteger(shulkers)
-      ? ` (${shulkers} ${plural(shulkers, 'shulker', 'shulkery', 'shulkerů')})`
-      : ` (${String(shulkers).replace('.', ',')} shulkeru)`;
-  }
+  const sh = shulkersText(total);
+  let hint = `Celkem ${fmtN(total)} bloků, to je ${stacks(total)}${sh ? ` (${sh})` : ''}`;
   hint += `. Navíc jedna řada ${fmtN(128 * state.columns)} bloků nad horním okrajem (na severu), podle ní hra počítá odstín první řady.`;
   if (darkest) hint += ` ${fmtN(darkest)} ${plural(darkest, 'bod má', 'body mají', 'bodů má')} nejtmavší odstín, ten postavit nejde: přepni paletu na Tři odstíny.`;
   else if (state.mode !== 'flat') hint += ' Odstín dělá výška: blok výš než soused na severu je světlejší, níž tmavší.';
   if (maps > 1) hint += ` Seznam je za všech ${maps} map dohromady.`;
   return { rows, hint };
 }
+
+/** Seznam bloků jako text do zprávy: kolik čeho, ve stacích a shulkerech, a co je potřeba navíc. */
+function blocksText() {
+  const { items, total, darkest } = blockData();
+  const maps = state.columns * state.rows;
+  const amount = (n) => {
+    if (n < 64) return `${n} ks`;
+    const sh = shulkersText(n);
+    return `${fmtN(n)} = ${stacks(n)}${sh ? ` (${sh})` : ''}`;
+  };
+  const lines = [`Bloky na stavbu: ${projectTitle()} (${state.columns} × ${state.rows} ${plural(maps, 'mapa', 'mapy', 'map')})`, ''];
+  for (const { c, n } of items) lines.push(`${c.block} (${c.name}): ${amount(n)}`);
+  lines.push('', `Celkem ${amount(total)}.`);
+  lines.push(`Navíc ${fmtN(128 * state.columns)} libovolných bloků na řadu nad horním okrajem (na severu), podle ní hra počítá odstín první řady.`);
+  if (darkest) lines.push(`Pozor: ${fmtN(darkest)} ${plural(darkest, 'bod má', 'body mají', 'bodů má')} nejtmavší odstín, ten postavit nejde (paleta Tři odstíny to spraví).`);
+  return lines.join('\n');
+}
+
+$('#blocks-copy').addEventListener('click', async () => {
+  if (!result) return;
+  if (!isFresh()) await fresh();
+  const text = blocksText();
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`Seznam bloků je ve schránce. Vlož ho třeba do zprávy${TOUCH ? '' : ` (${MAC ? '⌘V' : 'Ctrl+V'})`}.`);
+  } catch {
+    download(new Blob([text], { type: 'text/plain;charset=utf-8' }), `${baseName()}-bloky.txt`);
+    toast('Do schránky to nešlo, seznam jsem stáhl jako textový soubor.');
+  }
+});
 
 function updateColorList() {
   if (!result) return;
@@ -3036,6 +3074,7 @@ function updateColorList() {
   $('#exclude-reset').textContent = `Vrátit ${which} barvy (${ex.length + rc.length})`;
   $$('[data-list]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.list === listMode)));
   $('#color-find').hidden = listMode !== 'colors';
+  $('#blocks-copy').hidden = listMode !== 'blocks';
   const list = $('#color-list');
   if (listMode === 'blocks') {
     const { rows, hint } = blockRows();
