@@ -261,9 +261,14 @@ html { scroll-padding-top: calc(var(--header) + 8px); } /* prvek, na který se s
 .seg button[aria-pressed='true'] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
 .zoom, .history { display: inline-flex; align-items: center; gap: 2px; }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 38px; margin: -2px 0 10px; }
-@container (max-width: 800px) { /* devět nástrojů s popisky potřebuje asi 775 px */
+@container (max-width: 519px) { /* telefon: jen ikony, popisky se nevejdou ani pod ně */
   .tool-seg button span { display: none; }
   .tool-seg button { padding: 6px 9px; }
+}
+/* Devět nástrojů s popiskem vedle ikony potřebuje asi 775 px. Užší náhled (tablet, menší okno) má popisek
+   drobně pod ikonou: dítě bez myši (žádná bublina s názvem) pořád vidí, co který nástroj dělá. */
+@container (min-width: 520px) and (max-width: 800px) {
+  .tool-seg button { flex-direction: column; gap: 1px; padding: 4px 7px 3px; font-size: 11.5px; line-height: 1.15; }
 }
 .tool-seg button { display: inline-flex; align-items: center; gap: 6px; }
 .tool-seg svg { flex: none; }
@@ -567,6 +572,29 @@ div.block-row::after { content: ''; flex: none; width: 1.2em; } /* stejné zarov
 .toast-btn { margin-left: 14px; padding: 3px 10px; border: 1px solid currentColor; border-radius: 8px; background: transparent; color: inherit; font-weight: 700; }
 .toast.error { background: #b3261e; color: #fff; }
 
+/* Prst (telefon, tablet): tlačítka, přepínače a pole aspoň 40 px vysoké, posuvník s vyšší plochou na chycení.
+   Mění se jen výška, šířky zůstávají: co se na úzký telefon vešlo do řádku, vejde se dál. Písmo v polích
+   16 px: s menším iPhone a iPad při klepnutí do pole přiblíží celou stránku a už ji tak nechají. */
+@media (pointer: coarse) {
+  .btn { min-height: 42px; }
+  .btn.small { min-height: 40px; }
+  .icon-btn { width: 40px; height: 40px; }
+  .top-actions .icon-btn { width: 36px; } /* v horní liště jen vyšší, na šířku se musí vejít i název */
+  .seg button { min-height: 40px; }
+  .stepper button { height: 42px; }
+  .stepper.mini button { height: 36px; }
+  .mini-select { min-height: 40px; font-size: 16px; }
+  .check { min-height: 40px; margin-top: 4px; }
+  .check input { width: 20px; height: 20px; }
+  .frames-opt { min-height: 36px; margin-top: 2px; }
+  input[type='range'] { height: 28px; margin-top: 2px; }
+  input[type='text'], input[type='search'], input[type='number'], textarea, select { font-size: 16px; }
+  .field input[type='text'], .field select { min-height: 44px; }
+  .frames-opt .mini-select { min-height: 36px; font-size: 16px; }
+  .swatch-btn { min-height: 40px; }
+  .zoom-label { height: 40px; }
+  details.sub > summary { min-height: 40px; }
+}
 @media (max-width: 900px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
   .stage { position: static; }
@@ -586,7 +614,10 @@ div.block-row::after { content: ''; flex: none; width: 1.2em; } /* stejné zarov
   .tool-seg button { padding: 6px 9px; }
   .canvas-wrap { height: calc(100vh - var(--header) - 120px); min-height: 180px; }
 }
-@media (max-width: 400px) {
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  .canvas-wrap { height: calc(100vh - var(--header) - 131px); } /* lišty pro prst jsou o 11 px vyšší, náhled pořád celý vidět */
+}
+@media (max-width: 410px) { /* název se vedle tlačítek vejde až od 409 px */
   .brand span { display: none; }
 }
 @media (max-width: 520px) {
