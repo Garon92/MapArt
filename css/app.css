@@ -181,6 +181,10 @@ button { cursor: pointer; }
 #overlay .grid-b { stroke: rgb(0 0 0 / .45); stroke-width: 3px; vector-effect: non-scaling-stroke; }
 #overlay .grid-w { stroke: rgb(255 255 255 / .9); stroke-width: 1px; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
 #overlay .tag { fill: rgb(0 0 0 / .6); }
+#overlay .tag.on { fill: var(--accent-solid); }
+/* mapa, jejíž bloky ukazuje seznam */
+#overlay .tile-on-b { fill: none; stroke: rgb(0 0 0 / .6); stroke-width: 7px; vector-effect: non-scaling-stroke; }
+#overlay .tile-on { fill: none; stroke: #fff; stroke-width: 3px; vector-effect: non-scaling-stroke; }
 #overlay .ruler-b { stroke: rgb(0 0 0 / .55); stroke-width: 3px; vector-effect: non-scaling-stroke; }
 #overlay .ruler-w { stroke: #fff; stroke-width: 1.5px; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
 #overlay .split-b { stroke: rgb(0 0 0 / .45); stroke-width: 4px; vector-effect: non-scaling-stroke; }
@@ -328,6 +332,8 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 /* tlačítko pod přepínačem vlevo: vpravo nahoře by ho v telefonu zakryl náhled v rohu */
 .list-head { display: grid; justify-items: start; gap: 8px; margin: 0 0 2px; }
 .list-head .list-seg { margin: 0; }
+.blocks-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.blocks-tools .mini-select { max-width: 100%; }
 #view.finding, #view.finding.dragging { cursor: crosshair; }
 .color-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; max-height: 420px; overflow: auto; }
 .color-row, .block-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 6px; border: 0; border-radius: 8px; background: transparent; font-size: 13px; text-align: left; }
