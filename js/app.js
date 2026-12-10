@@ -1015,13 +1015,16 @@ const PEEK = 92; // delší strana v bodech stránky
 if ('IntersectionObserver' in window) {
   new IntersectionObserver(([e]) => {
     // ukázat, až je z náhledu vidět jen kousek a odjel nahoru (dolů z něj stránka nevede)
+    const was = peekOn;
     peekOn = !$('#viewer').hidden && e.intersectionRatio < 0.3 && e.boundingClientRect.top < 0;
     peek.hidden = !peekOn;
     if (peekOn) drawPeek();
+    if (peekOn && !was) dodgePeek();
   }, { threshold: [0, 0.3], rootMargin: '-56px 0px 0px 0px' }).observe(wrap);
 }
 // tažením jde přesunout do jiného rohu (zapamatuje se), klepnutí vrátí k velkému náhledu
 peek.dataset.corner = (() => { try { return localStorage.getItem('mapart:peek') || 'tr'; } catch { return 'tr'; } })();
+let peekHome = peek.dataset.corner; // roh, který si člověk vybral; jinam náhled jen uhne
 let peekDrag = null;
 let peekDropped = 0;
 peek.addEventListener('pointerdown', (e) => {
@@ -1046,6 +1049,7 @@ const dropPeek = (e) => {
   const corner = (r.top + r.height / 2 < innerHeight / 2 ? 't' : 'b') + (r.left + r.width / 2 < innerWidth / 2 ? 'l' : 'r');
   peek.style.transform = '';
   peek.dataset.corner = corner;
+  peekHome = corner;
   peekDropped = performance.now(); // klepnutí, které po tažení případně přijde, nic nedělá
   try { localStorage.setItem('mapart:peek', corner); } catch { /* jen se nezapamatuje */ }
 };
@@ -1055,6 +1059,57 @@ peek.addEventListener('click', () => {
   if (performance.now() - peekDropped < 500) return;
   wrap.scrollIntoView({ behavior: smooth(), block: 'start' });
 });
+
+// Náhled v rohu nemá zakrývat tlačítka a pole. Když se stránka zastaví a náhled by nějaké zakryl
+// tak, že nejde použít (skoro celé), uhne do rohu, kde takových zakryje míň (nejdřív na druhou
+// stranu, pak dolů). Širokým polím nevadí, když z nich kus zakryje. Ve vybraném rohu je, kdykoli může.
+const PEEK_AVOID = 'button, a[href], input, select, textarea, summary, [role="button"]';
+const sideOf = (c) => c[0] + (c[1] === 'l' ? 'r' : 'l');
+const flipOf = (c) => (c[0] === 't' ? 'b' : 't') + c[1];
+function dodgePeek() {
+  if (!peekOn || peekDrag || peek.matches(':focus-visible')) return;
+  const was = peek.dataset.corner;
+  const targets = [];
+  for (const el of document.querySelectorAll(PEEK_AVOID)) {
+    if (el.closest('#peek, .top, dialog')) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width && r.height && r.bottom > 0 && r.top < innerHeight) targets.push(r);
+  }
+  const blocked = (corner) => {
+    peek.dataset.corner = corner;
+    const r = peek.getBoundingClientRect();
+    let n = 0;
+    for (const t of targets) {
+      const w = Math.min(r.right, t.right) - Math.max(r.left, t.left);
+      const h = Math.min(r.bottom, t.bottom) - Math.max(r.top, t.top);
+      if (w > 2 && h > 2 && w * h >= 0.4 * t.width * t.height) n++;
+    }
+    return n;
+  };
+  let pick = peekHome, best = Infinity;
+  for (const c of [peekHome, sideOf(peekHome), flipOf(peekHome), flipOf(sideOf(peekHome))]) {
+    const n = blocked(c);
+    if (n < best) { best = n; pick = c; }
+    if (!n) break;
+  }
+  peek.dataset.corner = pick;
+  if (pick !== was) {
+    peek.style.animation = 'none'; // přeskočení do jiného rohu: znovu krátké objevení
+    void peek.offsetWidth;
+    peek.style.animation = '';
+  }
+}
+let peekCheck = 0;
+const queueDodge = () => {
+  if (!peekOn) return;
+  clearTimeout(peekCheck);
+  peekCheck = setTimeout(dodgePeek, 160);
+};
+addEventListener('scroll', queueDodge, { passive: true });
+addEventListener('resize', queueDodge);
+// rozbalení části panelu nebo klepnutí můžou pod náhled posunout tlačítko i bez posunutí stránky
+document.addEventListener('toggle', queueDodge, true);
+document.addEventListener('click', queueDodge, true);
 
 function queuePeek() {
   if (!peekOn || peekQueued) return;
