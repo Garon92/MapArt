@@ -1644,7 +1644,7 @@ function projectTitle() {
   const skin = /^skin-(.+)\.png$/.exec(source?.name ?? '')?.[1];
   if (skin) return `Postavička ${skin}`;
   const text = clean(state.texts.map((t) => clean(t.text)).filter((t) => /\p{L}{2}/u.test(t) && t !== 'Jméno').join(' · '));
-  const file = source && !/^(vlozeny-obrazek|mapy ze souboru)\./.test(source.name) ? clean(source.name.replace(/\.[a-z0-9]+$/i, '')) : '';
+  const file = source && !/^(vlozeny-obrazek|obrazek-z-webu|mapy ze souboru)\./.test(source.name) ? clean(source.name.replace(/\.[a-z0-9]+$/i, '')) : '';
   return file || text || (source ? 'Obrázek' : 'Bez názvu');
 }
 
@@ -3349,8 +3349,56 @@ for (const id of ['#file-image', '#file-project']) {
   });
 }
 
+// Obrázek přetažený z jiné stránky často nepřinese soubor, jen svou adresu (nebo kousek stránky s ním).
+// Bez obsluhy by prohlížeč odešel z aplikace a obrázek otevřel sám.
+let innerDrag = false; // táhne se něco z téhle stránky (náhled, text): to se jako obrázek neotevírá
+document.addEventListener('dragstart', () => { innerDrag = true; });
+document.addEventListener('dragend', () => { innerDrag = false; });
+
+function dragKind(dt, target) {
+  const types = [...(dt?.types ?? [])];
+  if (types.includes('Files')) return 'file';
+  if (innerDrag || target?.closest?.('input, textarea')) return null;
+  return types.includes('text/uri-list') || types.includes('text/html') ? 'url' : null;
+}
+
+/** Adresa přetaženého obrázku: z kousku stránky (obrázek bývá v odkazu na jinou stránku), jinak odkaz sám. */
+function droppedImageUrl(dt) {
+  const html = dt.getData('text/html');
+  if (html) {
+    const src = new DOMParser().parseFromString(html, 'text/html').querySelector('img[src]')?.getAttribute('src');
+    if (src) return src.trim();
+  }
+  return (dt.getData('text/uri-list') || '').split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#')) || null;
+}
+
+const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+const IMAGE_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', avif: 'image/avif', bmp: 'image/bmp' };
+
+/** Obrázek z adresy (přetažený nebo vložený odkaz). Jde jen tam, kde to stránka s obrázkem dovolí. */
+async function openImageUrl(url) {
+  let file;
+  try {
+    const r = await fetch(url, { credentials: 'omit' });
+    if (!r.ok) throw new Error(String(r.status));
+    const blob = await r.blob();
+    const path = /^data:/i.test(url) ? '' : safeDecode(new URL(url).pathname.split('/').pop() || '');
+    const ext = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase();
+    // obrázek bez typu (nebo jako obecná data) pozná prohlížeč i tak, typ stačí odhadnout z přípony
+    const type = blob.type.startsWith('image/') ? blob.type : IMAGE_EXT[ext] ?? blob.type;
+    const name = IMAGE_EXT[ext] ? path : `obrazek-z-webu.${(type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace('+xml', '')}`;
+    file = new File([blob], name, { type });
+  } catch {
+    toast(TOUCH
+      ? 'Obrázek z té stránky nejde načíst, stránka to nedovolí. Ulož si ho (podrž na něm prst) a pak ho tady vyber.'
+      : `Obrázek z té stránky nejde načíst, stránka to nedovolí. Klikni na něj pravým tlačítkem, dej Kopírovat obrázek a vlož ho sem (${MAC ? '⌘V' : 'Ctrl+V'}), nebo si ho ulož a vyber.`, { error: true });
+    return;
+  }
+  openFile(file);
+}
+
 document.addEventListener('dragover', (e) => {
-  if (![...(e.dataTransfer?.types ?? [])].includes('Files')) return;
+  if (!dragKind(e.dataTransfer, e.target)) return;
   e.preventDefault();
   document.body.classList.add('file-over');
 });
@@ -3359,18 +3407,34 @@ document.addEventListener('dragleave', (e) => {
 });
 document.addEventListener('drop', (e) => {
   document.body.classList.remove('file-over');
-  const file = e.dataTransfer?.files?.[0];
-  if (!file) return;
-  e.preventDefault();
-  openFile(file);
+  const kind = dragKind(e.dataTransfer, e.target);
+  innerDrag = false;
+  if (kind === 'file') {
+    const file = e.dataTransfer.files[0];
+    if (!file) return;
+    e.preventDefault();
+    openFile(file);
+  } else if (kind === 'url') {
+    e.preventDefault(); // jinak prohlížeč odejde na přetaženou stránku
+    const url = droppedImageUrl(e.dataTransfer);
+    if (url && /^(https?:|data:image\/)/i.test(url)) openImageUrl(url);
+  }
 });
 document.addEventListener('paste', (e) => {
   if (e.target.closest?.('input, textarea')) return;
   const item = [...(e.clipboardData?.items ?? [])].find((i) => i.type.startsWith('image/'));
-  if (!item) return;
-  e.preventDefault();
-  const blob = item.getAsFile();
-  openFile(new File([blob], `vlozeny-obrazek.${(blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: blob.type }));
+  if (item) {
+    e.preventDefault();
+    const blob = item.getAsFile();
+    openFile(new File([blob], `vlozeny-obrazek.${(blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: blob.type }));
+    return;
+  }
+  // zkopírovaná adresa obrázku
+  const text = (e.clipboardData?.getData('text/plain') || '').trim();
+  if (/^https?:\/\/\S+$/i.test(text) || /^data:image\/[a-z+.-]+;base64,/i.test(text)) {
+    e.preventDefault();
+    openImageUrl(text);
+  }
 });
 
 // ---------- postavička ze skinu ----------
