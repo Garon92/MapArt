@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BASE_COLORS, BLOCK_SETS, setAllows, setOffBytes, blockChoices } from '../js/palette.js';
-import { quantize } from '../js/convert.js';
+import * as convert from '../js/convert.js';
+
+const { quantize } = convert;
 
 const IDS = BASE_COLORS.map(([id]) => id);
 
@@ -37,4 +39,42 @@ test('převod se sadou bloků nepoužije žádnou vynechanou barvu', () => {
       if (set === 'wool') assert.ok(used.size > 8, 'vlny je dost barev na přechody');
     }
   }
+});
+
+test('nejvýš N druhů bloků: převod použije nejvýš N barev, ty nejpotřebnější', () => {
+  const { limitColors } = convert;
+  const W = 96, H = 64;
+  const photo = new Uint8Array(W * H * 4);
+  for (let i = 0; i < W * H; i++) {
+    const x = i % W, y = (i / W) | 0;
+    photo.set([(x * 255) / W, (y * 255) / H, ((x + y) * 127) / (W + H), 255], i * 4);
+  }
+  for (const mode of ['all', 'staircase', 'flat']) {
+    for (const dither of ['floyd', 'bayer', 'none']) {
+      for (const maxIds of [4, 10, 16]) {
+        const bytes = quantize(photo, W, H, { mode, dither, maxIds });
+        const ids = new Set([...bytes].map((b) => b >> 2));
+        assert.ok(ids.size <= maxIds, `${mode}/${dither}/${maxIds}: ${ids.size} druhů`);
+        assert.ok(ids.size >= Math.min(maxIds, 4), `${mode}/${dither}/${maxIds}: využije dost druhů (${ids.size})`);
+      }
+    }
+  }
+  // sada bloků platí dál: vynechané barvy nevybere ani omezení
+  const bytes = quantize(photo, W, H, { mode: 'all', maxIds: 8, exclude: setOffBytes('common') });
+  for (const b of bytes) assert.ok(setAllows('common', b >> 2), `barva ${b >> 2} je v sadě`);
+  // obrázek ze tří čistých barev: omezení na 3 druhy nic nezmění, víc druhů taky ne
+  const flat = new Uint8Array(W * H * 4);
+  const pick = [[200, 30, 30], [30, 160, 40], [40, 60, 200]];
+  for (let i = 0; i < W * H; i++) flat.set([...pick[Math.floor((i % W) / 32)], 255], i * 4);
+  const free = quantize(flat, W, H, { mode: 'all', dither: 'none' });
+  assert.deepEqual(quantize(flat, W, H, { mode: 'all', dither: 'none', maxIds: 4 }), free);
+  assert.equal(new Set(free).size, 3);
+  assert.deepEqual(limitColors(flat, W, H, { mode: 'all', maxIds: 61 }), [], 'víc druhů, než paleta má: nic se nevyřadí');
+  // stejný vstup, stejný výsledek
+  assert.deepEqual(quantize(photo, W, H, { mode: 'staircase', maxIds: 8 }), quantize(photo, W, H, { mode: 'staircase', maxIds: 8 }));
+  // průhledné body zůstanou průhledné
+  const holes = photo.slice();
+  for (let i = 0; i < W * H; i += 3) holes[i * 4 + 3] = 0;
+  const hb = quantize(holes, W, H, { mode: 'all', maxIds: 6 });
+  for (let i = 0; i < W * H; i++) assert.equal(hb[i] === 0, i % 3 === 0);
 });

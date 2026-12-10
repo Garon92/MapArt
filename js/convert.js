@@ -313,12 +313,76 @@ export const ORDERED = { bayer2: bayer(2), bayer: bayer(4), bayer8: bayer(8) };
 export const DITHERS = ['floyd', 'jjn', 'stucki', 'burkes', 'sierra', 'atkinson', 'bayer2', 'bayer', 'bayer8', 'none'];
 
 /**
+ * Které barvy vynechat, aby obrázek měl nejvýš maxIds druhů bloků (barva mapy = jeden druh bloku, odstíny
+ * dělá výška). Body obrázku se seskupí podle nejbližšího odstínu a pak se chamtivě vyřazuje barva, jejíž
+ * skupiny se nejlevněji přesunou k nejbližšímu zbylému odstínu (vzdálenost v Oklab, váženo počtem bodů).
+ * Barvy, které obrázek vůbec nepotřebuje, jdou pryč první.
+ * @returns {number[]} bajty (všechny odstíny) vyřazených barev, prázdné = omezení nic nemění
+ */
+export function limitColors(rgba, width, height, { mode = 'all', exclude = [], maxIds = 0 } = {}) {
+  if (!(maxIds > 0)) return [];
+  const pal = paletteTable(mode, exclude);
+  const idOf = pal.list.map((c) => c.id);
+  const ids = [...new Set(idOf)];
+  if (ids.length <= maxIds) return [];
+  const index = new Map(pal.list.map((c, i) => [c.byte, i]));
+  const cnt = new Float64Array(pal.list.length), sum = new Float64Array(pal.list.length * 3);
+  for (let i = 0, n = width * height; i < n; i++) {
+    if (rgba[i * 4 + 3] < 128) continue;
+    const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
+    const k = index.get(nearestIn(pal, r, g, b));
+    cnt[k]++;
+    sum[k * 3] += r; sum[k * 3 + 1] += g; sum[k * 3 + 2] += b;
+  }
+  // skupina = body s nejbližším odstínem k, místo = Oklab jejich průměrné barvy, owner = odstín, kam teď patří
+  const groups = [];
+  for (let k = 0; k < pal.list.length; k++) {
+    if (!cnt[k]) continue;
+    const mean = (c) => Math.round(sum[k * 3 + c] / cnt[k]); // oklab bere celá čísla 0–255
+    groups.push({ n: cnt[k], lab: oklab(mean(0), mean(1), mean(2)), owner: k });
+  }
+  const d2 = (lab, k) => (lab[0] - pal.lab[k * 3]) ** 2 + (lab[1] - pal.lab[k * 3 + 1]) ** 2 + (lab[2] - pal.lab[k * 3 + 2]) ** 2;
+  const kept = new Set(ids);
+  /** Nejbližší odstín skupiny mezi barvami, které zůstávají, kromě barvy skip. */
+  const nearestKept = (lab, skip) => {
+    let best = -1, bestD = Infinity;
+    for (let k = 0; k < pal.list.length; k++) {
+      if (idOf[k] === skip || !kept.has(idOf[k])) continue;
+      const d = d2(lab, k);
+      if (d < bestD) { bestD = d; best = k; }
+    }
+    return [best, bestD];
+  };
+  while (kept.size > maxIds) {
+    let pick = -1, pickCost = Infinity;
+    for (const id of kept) {
+      let cost = 0;
+      for (const g of groups) {
+        if (idOf[g.owner] !== id) continue;
+        cost += g.n * (nearestKept(g.lab, id)[1] - d2(g.lab, g.owner));
+        if (cost >= pickCost) break;
+      }
+      if (cost < pickCost || (cost === pickCost && id < pick)) { pickCost = cost; pick = id; }
+    }
+    if (pick < 0) break; // pojistka: nic se nedá vybrat (nemá nastat)
+    kept.delete(pick);
+    for (const g of groups) if (idOf[g.owner] === pick) g.owner = nearestKept(g.lab, pick)[0];
+  }
+  return pal.list.filter((c) => !kept.has(c.id)).map((c) => c.byte);
+}
+
+/**
  * RGBA (šířka × výška) -> bajty mapy.
  * @param {Uint8ClampedArray|Uint8Array} rgba
- * @param {{mode?: string, dither?: string, strength?: number, exclude?: number[]}} opts
+ * @param {{mode?: string, dither?: string, strength?: number, exclude?: number[], maxIds?: number}} opts
+ * maxIds: nejvýš tolik druhů bloků (barev mapy), 0 = bez omezení.
  * Body s průhledností pod 50 % dostanou bajt 0 (průhledná mapa).
  */
-export function quantize(rgba, width, height, { mode = 'all', dither = 'floyd', strength = 1, exclude = [] } = {}) {
+export function quantize(rgba, width, height, { mode = 'all', dither = 'floyd', strength = 1, exclude = [], maxIds = 0 } = {}) {
+  if (maxIds > 0) {
+    const off = limitColors(rgba, width, height, { mode, exclude, maxIds });
+    if (off.length) exclude = [...exclude, ...off];
+  }
   const n = width * height;
   const out = new Uint8Array(n);
   const s = Math.max(0, Math.min(1, strength));

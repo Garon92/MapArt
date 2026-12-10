@@ -66,7 +66,7 @@ function defaults() {
     fit: 'cover', zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, pixelArt: false,
     cutout: false, cutoutTol: 30,
     brightness: 0, contrast: 0, saturation: 0, sharpen: 0,
-    mode: 'all', blockset: 'all', dither: 'floyd', strength: 85, exclude: [],
+    mode: 'all', blockset: 'all', maxIds: 0, dither: 'floyd', strength: 85, exclude: [],
     recolor: [],   // nahrazené barvy obrázku: [[z, na], …], na = -1 průhledná
     texts: [],
     paint: [],     // ruční úpravy bodů: běhy [y, x, délka, barva, …], barva 1 = průhledná
@@ -164,6 +164,8 @@ function sanitizeRecolor(raw) {
   return out.slice(0, 64);
 }
 
+/** Nabídka omezení počtu druhů bloků (0 = bez omezení). */
+const MAX_IDS = [0, 4, 6, 8, 10, 12, 16, 20, 24, 32];
 function sanitize(raw) {
   if (!raw || typeof raw !== 'object') return defaults();
   return {
@@ -188,6 +190,7 @@ function sanitize(raw) {
     saturation: int(raw.saturation, -100, 100, 0),
     mode: oneOf(raw.mode, Object.keys(PALETTE_MODES), 'all'),
     blockset: oneOf(raw.blockset, Object.keys(BLOCK_SETS), 'all'),
+    maxIds: MAX_IDS.includes(raw.maxIds) ? raw.maxIds : 0,
     dither: oneOf(raw.dither, DITHERS, 'floyd'),
     strength: int(raw.strength, 0, 100, 85),
     exclude: Array.isArray(raw.exclude) ? [...new Set(raw.exclude.filter((b) => paletteByte(b, -1) >= 0))].slice(0, 244) : [],
@@ -727,10 +730,24 @@ function compose() {
   updateInfo();
   updateSizeHint();
   updateColorList();
+  updateLimitHint();
   if (!job && base.key === baseKey()) waiters.splice(0).forEach((resolve) => resolve());
 }
 
-const quantizeOpts = (st) => ({ mode: st.mode, dither: st.dither, strength: st.strength / 100, exclude: st.blockset === 'all' ? st.exclude : [...st.exclude, ...setOffBytes(st.blockset)] });
+/** Kolik druhů bloků mapa opravdu má (u omezení počtu druhů). */
+function updateLimitHint() {
+  const hint = $('#maxblocks-hint');
+  hint.hidden = !state.maxIds || !result;
+  if (hint.hidden) return;
+  const ids = new Set();
+  for (const b of result.counts.keys()) if (b >= 4) ids.add(b >> 2);
+  const n = ids.size, druhu = (k) => `${k} ${plural(k, 'druh', 'druhy', 'druhů')}`;
+  hint.textContent = n <= state.maxIds
+    ? `Mapa teď má ${druhu(n)} bloků. Vybrané jsou ty, které obrázek vystihnou nejlépe. Míň druhů znamená míň sbírání, ale méně věrné barvy.`
+    : `Obrázek má nejvýš ${druhu(state.maxIds)} bloků, celá mapa ${n}: barvy navíc přidávají nápisy, pozadí, ohraničení, nahrazené barvy nebo kreslení.`;
+}
+
+const quantizeOpts = (st) => ({ mode: st.mode, dither: st.dither, strength: st.strength / 100, exclude: st.blockset === 'all' ? st.exclude : [...st.exclude, ...setOffBytes(st.blockset)], maxIds: st.maxIds });
 
 const setMaps = new Map();
 /** Bajt -> bajt bez barev, které vynechává sada bloků (null = sada nic nevynechává). Pro pozadí, nápisy, ruční úpravy… */
@@ -2985,6 +3002,7 @@ function syncPanel() {
   setOutput('sharpen', `${state.sharpen} %`);
   $('#mode').value = state.mode;
   $('#blockset').value = state.blockset;
+  $('#maxblocks').value = String(state.maxIds);
   // počty barev v nabídce palety podle sady bloků
   const kept = BASE_COLORS.filter(([id]) => setAllows(state.blockset, id)).length;
   for (const o of $('#mode').options) o.textContent = PALETTE_MODES[o.value].label.replace(/\(\d+\)$/, `(${kept * PALETTE_MODES[o.value].shades.length})`);
@@ -2997,8 +3015,10 @@ function syncPanel() {
   // zavřený řádek Pro stavbu z bloků ukazuje, co je nastavené
   const modeShort = { all: 'všechny barvy', staircase: 'tři odstíny', flat: 'jeden odstín' }[state.mode];
   const setShort = { common: 'bez drahých bloků', wool: 'jen vlna' }[state.blockset];
-  $('#build-opts-state').textContent = `(${[modeShort, setShort].filter(Boolean).join(', ')})`;
-  $('#build-opts').classList.toggle('changed', state.mode !== 'all' || state.blockset !== 'all');
+  const maxShort = state.maxIds ? `nejvýš ${state.maxIds} druhů` : '';
+  $('#build-opts-state').textContent = `(${[modeShort, setShort, maxShort].filter(Boolean).join(', ')})`;
+  $('#build-opts').classList.toggle('changed', state.mode !== 'all' || state.blockset !== 'all' || state.maxIds > 0);
+  updateLimitHint();
   $('#dither').value = state.dither;
   $('#strength-field').hidden = state.dither === 'none';
   $('#bg-none').setAttribute('aria-pressed', String(state.background < 0));
@@ -3185,6 +3205,7 @@ for (const id of Object.keys(SLIDER_DEFAULTS)) {
 }
 $('#mode').addEventListener('change', (e) => { state.mode = e.target.value; syncPanel(); requestRender(); changed(); });
 $('#blockset').addEventListener('change', (e) => { state.blockset = e.target.value; syncPanel(); requestRender(); changed(); });
+$('#maxblocks').addEventListener('change', (e) => { state.maxIds = Number(e.target.value); syncPanel(); requestRender(); changed(); });
 $('#dither').addEventListener('change', (e) => {
   state.dither = e.target.value;
   $('#strength-field').hidden = state.dither === 'none';
@@ -6131,6 +6152,7 @@ $('#theme-toggle').addEventListener('click', () => {
 function fillSelects() {
   $('#mode').replaceChildren(...Object.entries(PALETTE_MODES).map(([k, v]) => new Option(v.label, k)));
   $('#blockset').replaceChildren(...Object.entries(BLOCK_SETS).map(([k, v]) => new Option(v.label, k)));
+  $('#maxblocks').replaceChildren(...MAX_IDS.map((n) => new Option(n ? `Nejvýš ${n}` : 'Bez omezení', String(n))));
   $('#item-color').replaceChildren(...Object.keys(TEXT_COLORS).map((k) => new Option(TEXT_COLOR_NAMES[k], k)));
 }
 
