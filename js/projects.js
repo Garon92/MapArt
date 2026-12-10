@@ -18,15 +18,35 @@ export async function list() {
 
 export const load = (id) => store.get(`p:${id}`);
 
+async function put(meta, data, all) {
+  await store.set(`p:${meta.id}`, data);
+  const rest = all.filter((p) => p.id !== meta.id);
+  rest.unshift(meta);
+  rest.sort((a, b) => b.updated - a.updated);
+  for (const old of rest.splice(MAX)) await store.del(`p:${old.id}`);
+  await store.set(LIST, rest);
+}
+
 /** Uloží mapu a posune ji v seznamu nahoru. Nejstarší nad limit vypadnou. */
 export function save(meta, data) {
   return serial(async () => {
-    await store.set(`p:${meta.id}`, data);
-    const all = (await list()).filter((p) => p.id !== meta.id);
-    all.unshift(meta);
-    all.sort((a, b) => b.updated - a.updated);
-    for (const old of all.splice(MAX)) await store.del(`p:${old.id}`);
-    await store.set(LIST, all);
+    const all = await list();
+    // kopie si nese název mapy, ze které vznikla (podle něj se jí v seznamu ukáže „kopie“)
+    const old = all.find((p) => p.id === meta.id);
+    await put(old?.copyOf && !('copyOf' in meta) ? { ...meta, copyOf: old.copyOf } : meta, data, all);
+  });
+}
+
+/** Kopie uložené mapy pod novým id, nahoře v seznamu. Vrátí její popis (null = mapa už není). */
+export function duplicate(id, copyId) {
+  return serial(async () => {
+    const all = await list();
+    const meta = all.find((p) => p.id === id);
+    const data = await load(id);
+    if (!meta || !data) return null;
+    const copy = { ...meta, id: copyId, updated: Date.now(), copyOf: meta.title };
+    await put(copy, data, all);
+    return copy;
   });
 }
 

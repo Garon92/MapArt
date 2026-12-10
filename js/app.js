@@ -1679,6 +1679,24 @@ function fmtWhen(ts) {
   return d.getFullYear() === now.getFullYear() ? `${d.getDate()}. ${d.getMonth() + 1}.` : `${d.getDate()}. ${d.getMonth() + 1}. ${d.getFullYear()}`;
 }
 
+/** Název v seznamu: kopie se pozná, dokud se nepřejmenuje. */
+const projectName = (p) => (p.copyOf && p.copyOf === p.title ? `${p.title} (kopie)` : p.title);
+const COPY_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 10.5V4a1.5 1.5 0 0 1 1.5-1.5H11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+/** Kopie uložené mapy; otevře se a dál se upravuje ona, původní zůstane v seznamu, jak je. */
+async function copyArchived(id, open) {
+  const copyId = projects.newId();
+  const meta = await projects.duplicate(id, copyId);
+  if (!meta) {
+    toast('Kopii se nepodařilo udělat.', { error: true });
+    renderProjects();
+    return;
+  }
+  if (open) await openArchived(copyId);
+  else setProject(copyId);
+  toast('Teď upravuješ kopii. Původní mapa zůstala, jak je, v Rozdělaných na úvodní stránce.', { action: { label: 'Zpět na původní', run: () => openArchived(id) } });
+}
+
 let recentAll = false; // seznam rozdělaných map rozbalený celý
 async function renderProjects() {
   const all = (await projects.list()).filter((p) => p.id !== projectId || $('#viewer').hidden);
@@ -1697,8 +1715,9 @@ async function renderProjects() {
       img.alt = '';
       thumb.append(img);
     }
+    const name = projectName(p);
     const title = document.createElement('strong');
-    title.textContent = p.title;
+    title.textContent = name;
     const meta = document.createElement('small');
     const maps = p.columns * p.rows;
     meta.textContent = `${fmtWhen(p.updated)} · ${maps} ${maps === 1 ? 'mapa' : maps < 5 ? 'mapy' : 'map'}`;
@@ -1709,13 +1728,20 @@ async function renderProjects() {
     del.className = 'icon-btn recent-del';
     del.textContent = '✕';
     del.title = 'Smazat';
-    del.setAttribute('aria-label', `Smazat ${p.title}`);
+    del.setAttribute('aria-label', `Smazat ${name}`);
     del.addEventListener('click', async () => {
       const gone = await projects.remove(p.id);
       renderProjects();
-      if (gone) toast(`Smazáno: ${p.title}`, { action: { label: 'Vrátit', run: () => projects.save(gone.meta, gone.data).then(renderProjects) } });
+      if (gone) toast(`Smazáno: ${name}`, { action: { label: 'Vrátit', run: () => projects.save(gone.meta, gone.data).then(renderProjects) } });
     });
-    item.append(open, del);
+    const dup = document.createElement('button');
+    dup.type = 'button';
+    dup.className = 'icon-btn recent-dup';
+    dup.innerHTML = COPY_ICON;
+    dup.title = 'Udělat kopii a upravit ji';
+    dup.setAttribute('aria-label', `Udělat kopii: ${name}`);
+    dup.addEventListener('click', () => copyArchived(p.id, true));
+    item.append(open, dup, del);
     return item;
   }));
   $('#recent').hidden = !all.length;
@@ -1727,6 +1753,13 @@ async function renderProjects() {
   more.textContent = recentAll ? 'Zobrazit méně' : `Zobrazit všechny (${all.length})`;
   more.setAttribute('aria-expanded', String(recentAll));
 }
+
+// kopie právě upravované mapy: nejdřív ji uložit, jak je, pak pokračovat v kopii
+$('#copy-project').addEventListener('click', async () => {
+  if (!result) return;
+  await archiveNow();
+  copyArchived(projectId, false);
+});
 
 $('#recent-more').addEventListener('click', () => {
   recentAll = !recentAll;

@@ -118,9 +118,13 @@ button { cursor: pointer; }
 .recent-open strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .recent-open small { color: var(--muted); font-size: 12px; }
 .recent-more { margin-top: 10px; }
-.recent-del { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; background: var(--card); box-shadow: 0 1px 3px rgb(0 0 0 / .25); font-size: 12px; opacity: 0; transition: opacity .15s; }
-.recent-item:hover .recent-del, .recent-del:focus-visible { opacity: 1; }
-@media (hover: none) { .recent-del { opacity: 1; } }
+.recent-del, .recent-dup { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; background: var(--card); box-shadow: 0 1px 3px rgb(0 0 0 / .25); font-size: 12px; opacity: 0; transition: opacity .15s; }
+.recent-dup { right: 34px; }
+.recent-dup svg { display: block; margin: auto; }
+.recent-item:hover :is(.recent-del, .recent-dup), :is(.recent-del, .recent-dup):focus-visible { opacity: 1; }
+@media (hover: none) { .recent-del, .recent-dup { opacity: 1; } }
+@media (pointer: coarse) { .recent-del, .recent-dup { width: 32px; height: 32px; } .recent-dup { right: 42px; } }
+.copy-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 24px 0 6px; padding: 0; list-style: none; counter-reset: step; text-align: left; }
 .steps li { position: relative; padding: 10px 12px 10px 40px; border-radius: 12px; background: var(--paper); font-size: 13px; color: var(--muted); counter-increment: step; }
 .steps li::before { content: counter(step); position: absolute; left: 11px; top: 10px; display: grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; background: var(--accent-solid); color: var(--accent-ink); font-weight: 800; font-size: 12px; }
