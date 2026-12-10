@@ -41,6 +41,8 @@ export function buildPlan(bytes, W, H, blockOf = (id) => BLOCKS.get(id)) {
   const rel = new Int8Array(n); // vztah uzlu k k předchozímu: 1 výš, 0 stejně, -1 níž, 2 bez vztahu
   const has = new Uint8Array(n);
   const up = new Int32Array(n), down = new Int32Array(n);
+  const NONE = -0x7fffffff;
+  const tops = new Int32Array(W * H).fill(NONE), north = new Int32Array(W).fill(NONE); // výška bodu a pomocného bloku
   for (let x = 0; x < W; x++) {
     for (let k = 1; k < n; k++) {
       const b = bytes[(k - 1) * W + x];
@@ -61,8 +63,9 @@ export function buildPlan(bytes, W, H, blockOf = (id) => BLOCKS.get(id)) {
     for (let k = 0; k < n; k++) {
       if (!has[k]) continue;
       const y = Math.max(up[k], down[k]);
-      if (k === 0) { put(x + 1, y, 0, HELPER); continue; }
+      if (k === 0) { put(x + 1, y, 0, HELPER); north[x] = y; continue; }
       const b = bytes[(k - 1) * W + x];
+      tops[(k - 1) * W + x] = y;
       if (b >> 2 === WATER) {
         const depth = WATER_DEPTH[(b & 3) === 3 ? 0 : b & 3];
         for (let d = 0; d < depth; d++) { put(x + 1, y - d, k, 'water'); water.push([x + 1, y - d, k]); }
@@ -100,7 +103,10 @@ export function buildPlan(bytes, W, H, blockOf = (id) => BLOCKS.get(id)) {
     counts[name] = (counts[name] ?? 0) + 1;
   }
   blocks.sort((a, b) => a[1] - b[1] || a[2] - b[2] || a[0] - b[0]); // po vrstvách odspodu, jak se staví
-  return { size: [W + 2, maxY - minY + 1, H + 2], blocks, counts, notes };
+  // výška horního bloku každého bodu (u vody hladina) a pomocné řady od spodku stavby, -1 = nic
+  const heights = Int16Array.from(tops, (y) => (y === NONE ? -1 : y - minY));
+  const northHeights = Int16Array.from(north, (y) => (y === NONE ? -1 : y - minY));
+  return { size: [W + 2, maxY - minY + 1, H + 2], blocks, counts, notes, heights, north: northHeights };
 }
 
 /** Binární NBT (velké indiány), jen to, co šablona stavby potřebuje. */

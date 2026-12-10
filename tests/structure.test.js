@@ -107,6 +107,18 @@ function check(bytes, W, H, { skipLoose = false, blockOf } = {}) {
     if (sim[i] !== bytes[i]) wrong++;
   }
   assert.equal(wrong, 0, 'každý bod postavené mapy má barvu a odstín jako v MapArtu');
+  // výšky pro návod po dílcích: horní blok sloupce (mimo sklo), u pomocné řady pomocný blok
+  const tops = new Map();
+  for (const { pos: [x, y, z], state } of root.blocks) {
+    if (root.palette[state].Name === `minecraft:${GLASS}`) continue;
+    const key = `${x},${z}`;
+    if (!tops.has(key) || tops.get(key) < y) tops.set(key, y);
+  }
+  for (let i = 0; i < W * H; i++) {
+    const x = i % W, z = (i / W) | 0;
+    assert.equal(plan.heights[i], bytes[i] < 4 ? -1 : tops.get(`${x + 1},${z + 1}`), `výška bodu ${x},${z}`);
+  }
+  for (let x = 0; x < W; x++) assert.equal(plan.north[x], tops.get(`${x + 1},0`) ?? -1, `výška pomocného bloku ${x}`);
   return { plan, root };
 }
 

@@ -373,7 +373,7 @@
         </div>
         <div class="copy-row">
           <span>Stavíš mapu z bloků?</span>
-          <button class="btn small" type="button" data-build title="Soubor stavby pro mod Litematica nebo příkaz /place v Minecraftu Java">Soubor stavby…</button>
+          <button class="btn small" type="button" data-build title="Návod na ruční stavbu po dílcích bez modů a soubor stavby pro Litematicu nebo /place">Jak postavit…</button>
         </div>
       </details>
 
@@ -387,7 +387,7 @@
           <button class="btn small" type="button" id="color-find" aria-pressed="false" title="Pak klikni do náhledu na barvu a seznam ji otevře"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3z"/></svg>Najít v obrázku</button>
           <div class="blocks-tools" id="blocks-tools" hidden>
             <select class="mini-select" id="blocks-map" aria-label="Bloky pro mapu" hidden></select>
-            <button class="btn small" type="button" data-build title="Soubor stavby pro mod Litematica nebo příkaz /place v Minecraftu Java">Soubor stavby…</button>
+            <button class="btn small" type="button" data-build title="Návod na ruční stavbu po dílcích bez modů a soubor stavby pro Litematicu nebo /place">Jak postavit…</button>
             <button class="btn small" type="button" id="blocks-copy" title="Seznam bloků jako text, třeba do zprávy kamarádovi, který pomáhá stavět"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 10.5V4a1.5 1.5 0 0 1 1.5-1.5H11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Kopírovat seznam</button>
           </div>
         </div>
@@ -492,7 +492,7 @@
       <button class="icon-btn" type="button" data-close aria-label="Zavřít">✕</button>
     </div>
     <div class="dialog-body">
-      <p class="hint" id="build-intro">Soubor stavby (<code>.nbt</code>) pro Minecraft Java 1.21 a novější. Podle něj mapu postavíš z bloků s modem Litematica, i v survivalu, nebo ji ve hře jednoho hráče postaví příkaz <code>/place</code>. Mapa ze stavby vyjde stejně jako náhled.</p>
+      <p class="hint" id="build-intro">Mapu postavíš z bloků ručně podle návodu po dílcích (bez modů, i jako hráč z Bedrocku na Java serveru), s modem Litematica, nebo ji ve hře jednoho hráče postaví příkaz <code>/place</code>. Mapa ze stavby vyjde stejně jako náhled.</p>
       <div class="build-mode" id="build-mode" hidden>
         <p>Mapa má i nejtmavší odstín, ten z bloků postavit nejde. Přepni paletu a mapa se přepočítá:</p>
         <div class="build-mode-btns">
@@ -504,7 +504,6 @@
       <div id="build-ready">
         <p class="build-info" id="build-info"></p>
         <ul class="build-notes" id="build-notes"></ul>
-        <button class="btn primary" type="button" id="build-download">Stáhnout soubor stavby</button>
         <h3 class="build-h">Kde bude stát</h3>
         <p class="hint">Mapa ve hře zachytí vždy čtverec 128 × 128 bloků s pevným místem. Napiš souřadnice místa, kde chceš stavět (ukáže je F3), a stavba do čtverce sedne přesně. Nad ní nesmí nic být, mapa kreslí nejvyšší blok (i strom).</p>
         <div class="build-coords">
@@ -513,12 +512,18 @@
           <label>Z <input type="text" id="build-z" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
         </div>
         <p class="hint" id="build-where" aria-live="polite"></p>
-        <h3 class="build-h">S modem Litematica</h3>
+        <h3 class="build-h">Ručně podle návodu, bez modů</h3>
+        <p class="hint">Mapa rozdělená na dílky 16 × 16 bloků (chunky): u každého bloku barva a výška, postavené dílky si odškrtáš.</p>
+        <button class="btn primary" type="button" id="guide-open">Postup po dílcích</button>
+        <h3 class="build-h">Soubor stavby pro Javu</h3>
+        <p class="hint">Soubor <code>.nbt</code> pro Minecraft Java 1.21 a novější: pro mod Litematica (i v survivalu) nebo pro příkaz <code>/place</code>.</p>
+        <button class="btn" type="button" id="build-download">Stáhnout soubor stavby</button>
+        <h4 class="build-h4">S modem Litematica</h4>
         <ol class="dat-steps">
           <li>Soubor dej do složky <em>schematics</em> ve složce Minecraftu.</li>
           <li>Ve hře ho načti (<em>Load Schematics</em>) a roh umístění nastav na <code id="build-corner"></code>.</li>
         </ol>
-        <h3 class="build-h">Bez modů, ve hře jednoho hráče</h3>
+        <h4 class="build-h4">Příkazem /place, ve hře jednoho hráče</h4>
         <ol class="dat-steps">
           <li>U světa klikni na <em>Upravit</em> → <em>Otevřít složku světa</em> (Edit → Open World Folder). Tam vytvoř složky <em>generated</em> → <em>mapart</em> → <em>structure</em> a dej do nich soubor.</li>
           <li>Ve světě se zapnutými cheaty (Esc → <em>Otevřít v síti LAN</em> → <em>Povolit cheaty</em>) dojdi k místu stavby a napiš do chatu:
@@ -528,6 +533,34 @@
         </ol>
         <p class="hint">Když hra napíše, že šablonu nezná, pojmenuj složku <em>structures</em> (s s na konci). Když napíše, že místo není načtené, postav se doprostřed stavby, případně v nastavení zvyš dohled.</p>
       </div>
+    </div>
+  </dialog>
+
+  <dialog class="dialog guide" id="guide-dialog" aria-labelledby="guide-title">
+    <div class="dialog-head">
+      <strong id="guide-title">Postup po dílcích</strong>
+      <button class="icon-btn" type="button" data-close aria-label="Zavřít">✕</button>
+    </div>
+    <div class="dialog-body guide-body">
+      <div class="guide-top">
+        <canvas class="guide-map" id="guide-map" tabindex="0" aria-label="Celá mapa rozdělená na dílky. Kliknutím vybereš dílek, šipkami se mezi nimi pohybuješ."></canvas>
+        <div class="guide-side">
+          <p class="guide-pos" id="guide-pos" aria-live="polite"></p>
+          <p class="hint" id="guide-where"></p>
+          <div class="guide-nav">
+            <button class="btn small" type="button" id="guide-prev" aria-label="Předchozí dílek">←</button>
+            <button class="btn small" type="button" id="guide-next" aria-label="Další dílek">→</button>
+            <button class="btn small" type="button" id="guide-done" aria-pressed="false">Postaveno</button>
+          </div>
+          <p class="hint" id="guide-progress"></p>
+        </div>
+      </div>
+      <div class="guide-main">
+        <canvas class="guide-grid" id="guide-grid" aria-label="Dílek 16 × 16 bloků, sever nahoře. Kliknutím na políčko nebo šipkami ukážeš, co a kam patří."></canvas>
+        <p class="guide-cell" id="guide-cell" aria-live="polite"></p>
+      </div>
+      <ul class="guide-legend" id="guide-legend" aria-label="Bloky v dílku"></ul>
+      <p class="hint" id="guide-help"></p>
     </div>
   </dialog>
 
@@ -602,7 +635,7 @@
         <li>Na stavbu z bloků přepni v části Barvy paletu na <em>Tři odstíny</em> (schody) nebo <em>Jeden odstín</em> (naplocho). Nejtmavší odstín z bloků postavit nejde.</li>
         <li>Volba <em>Bloky</em> pod paletou: <em>Bez drahých bloků</em> vynechá barvy, které jdou postavit jen z bloků z devíti drahých surovin (železo, zlato, diamant, smaragd, lapis, redstone), <em>Jen vlna a koberce</em> nechá jen 16 barev vlny. Platí pro celou mapu, i pro pozadí, ohraničení a nápisy.</li>
         <li>Kolik bloků budeš potřebovat, ukáže v části <em>Použité barvy</em> přepínač <em>Bloky na stavbu</em>, ve stacích a shulkerech. U víc map vybereš i jednu mapu, náhled ji orámuje. <em>Kopírovat seznam</em> ho dá do schránky, třeba do zprávy kamarádovi, který pomáhá stavět.</li>
-        <li><em>Soubor stavby</em> (v části Stáhnout nebo u seznamu bloků) je celá stavba pro mod Litematica nebo pro příkaz <code>/place</code>. Výšky schodů, vodu i řadu bloků nad mapou spočítá sám, mapa ze stavby vyjde stejně jako náhled.</li>
+        <li><em>Jak postavit…</em> (v části Stáhnout nebo u seznamu bloků) ukáže, jak mapu postavit z bloků. <em>Postup po dílcích</em> rozdělí mapu na chunky 16 × 16 bloků a u každého bloku ukáže barvu a výšku Y, postavené dílky si odškrtáš (hodí se bez modů i hráčům z Bedrocku na Java serveru). <em>Soubor stavby</em> je celá stavba pro mod Litematica nebo pro příkaz <code>/place</code>. Výšky schodů, vodu i řadu bloků nad mapou spočítá sám, mapa ze stavby vyjde stejně jako náhled.</li>
         <li>Bloky se značkou ⇄ jdou v seznamu vyměnit: po kliknutí nabídne jiné bloky se stejnou barvou na mapě, třeba březová prkna místo písku nebo koberce místo vlny. Volba platí pro všechny mapy v tomhle prohlížeči a projeví se v seznamu, v kopírovaném textu i v souboru stavby. Každý nabízený blok je vyzkoušený na mapě ve hře.</li>
         <li>Hnědou barvu hlíny staví hrubá hlína (<em>coarse_dirt</em>, z hlíny a štěrku). Na obyčejnou hlínu by časem přerostla tráva ze sousedních bloků a mapa by zezelenala, proto se obyčejná hlína nenabízí (ani led, ten taje).</li>
       </ul>

@@ -158,6 +158,39 @@ html { scroll-padding-top: calc(var(--header) + 8px); } /* prvek, na který se s
 .build-cmd code { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink); font-size: 12.5px; }
 #build-corner { white-space: nowrap; }
 .blocks-tools [data-build] { margin-left: 4px; }
+.build-h4 { margin: 14px 0 2px; font-size: 13.5px; }
+#guide-open, #build-download { margin: 4px 0 2px; }
+.dialog.guide { width: min(560px, calc(100vw - 24px)); }
+.dialog.guide .dialog-body { max-height: min(84vh, 820px); overflow: auto; padding-bottom: 14px; }
+.guide-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 22px; }
+.guide-main { min-width: 0; }
+.guide-top { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-start; margin: 4px 0 2px; }
+.guide-map { flex: none; border-radius: 8px; cursor: pointer; image-rendering: pixelated; touch-action: manipulation; }
+.guide-map:focus-visible, .guide-grid:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.guide-side { flex: 1; min-width: 180px; }
+.guide-pos { margin: 0 0 2px; font-weight: 650; }
+.guide-side .hint { margin: 2px 0 6px; }
+.guide-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+.guide-nav #guide-prev, .guide-nav #guide-next { min-width: 44px; font-size: 16px; }
+#guide-done[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
+.guide-grid { display: block; margin: 0 auto; border-radius: 6px; touch-action: manipulation; }
+.guide-cell { min-height: 1.4em; margin: 6px 0 4px; font-size: 13.5px; text-align: center; }
+.guide-legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 10px; margin: 8px 0 6px; padding: 0; list-style: none; }
+.guide-legend button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 6px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink); font-size: 13px; text-align: left; cursor: pointer; }
+.guide-legend button:hover, .guide-legend button:focus-visible { background: var(--hover); }
+.guide-legend button[aria-pressed='true'] { border-color: var(--accent); background: var(--hover); }
+.guide-legend .what { flex: 1; min-width: 0; }
+.guide-legend .what small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+.guide-legend .n { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; }
+.guide-legend .swatch.glass { background: repeating-linear-gradient(45deg, transparent 0 3px, var(--line) 3px 4px); }
+@media (min-width: 860px) {
+  /* na širokém displeji dílek vlevo, přehled a seznam bloků vpravo: nic se nemusí posouvat */
+  .dialog.guide { width: min(960px, calc(100vw - 32px)); }
+  .guide-body { grid-template-columns: auto minmax(280px, 1fr); grid-template-rows: auto auto 1fr; align-items: start; }
+  .guide-main { grid-column: 1; grid-row: 1 / span 3; }
+  .guide-top, .guide-legend, #guide-help { grid-column: 2; }
+  .guide-legend { grid-template-columns: 1fr; }
+}
 .copy-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 24px 0 6px; padding: 0; list-style: none; counter-reset: step; text-align: left; }
 .steps li { position: relative; padding: 10px 12px 10px 40px; border-radius: 12px; background: var(--paper); font-size: 13px; color: var(--muted); counter-increment: step; }

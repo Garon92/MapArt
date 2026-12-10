@@ -4831,6 +4831,350 @@ $('#build-copy').addEventListener('click', async (e) => {
 });
 $('#build-dialog [data-close]').addEventListener('click', () => $('#build-dialog').close());
 
+// ---------- postup po dílcích: ruční stavba bez modů, dílek = chunk 16 × 16 bloků ----------
+// Čtverec mapy začíná na násobku 16 (−64 + 128 × n), takže dílky jsou přesně chunky.
+const GUIDE_KEY = 'mapart-postup'; // projekt -> { cur: dílek, done: { dílek: otisk obsahu }, t: kdy }
+const TILE = 16;
+let guide = null;
+const BLOCK_ID = new Map([['water', 12]]); // blok -> barva mapy (pro políčko v seznamu)
+for (const [id] of BASE_COLORS) for (const b of blockChoices(id)) if (!BLOCK_ID.has(b)) BLOCK_ID.set(b, id);
+function guideStore() {
+  try { const v = JSON.parse(localStorage.getItem(GUIDE_KEY)); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
+}
+function guideSave() {
+  const all = guideStore();
+  all[projectId] = { cur: guide.cur, done: guide.done, t: Date.now() };
+  for (const k of Object.keys(all).sort((a, b) => (all[b].t ?? 0) - (all[a].t ?? 0)).slice(30)) delete all[k];
+  try { localStorage.setItem(GUIDE_KEY, JSON.stringify(all)); } catch { /* platí aspoň teď */ }
+}
+
+function openGuide() {
+  if (!buildNow || !result) return;
+  const plan = buildNow, { W, H } = result;
+  const TX = Math.ceil(W / TILE), TZ = Math.ceil(H / TILE), n = TX * TZ;
+  const cols = new Map(); // sloupec stavby (x + z × (W + 2)) -> [[y, blok]] shora dolů
+  const hash = new Uint32Array(n).fill(0x811c9dc5), count = new Uint32Array(n);
+  const clampT = (v, max) => Math.min(max - 1, Math.max(0, v));
+  for (const [x, y, z, name] of plan.blocks) {
+    const k = x + z * (W + 2);
+    let col = cols.get(k);
+    if (!col) cols.set(k, (col = []));
+    col.push([y, name]);
+    // okraj stavby (pomocná řada, sklo kolem) patří k nejbližšímu dílku
+    const t = clampT(Math.floor((z - 1) / TILE), TZ) * TX + clampT(Math.floor((x - 1) / TILE), TX);
+    let h = hash[t];
+    h = Math.imul(h ^ x, 16777619); h = Math.imul(h ^ y, 16777619); h = Math.imul(h ^ z, 16777619);
+    for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619);
+    hash[t] = h >>> 0;
+    count[t]++;
+  }
+  for (const col of cols.values()) col.sort((a, b) => b[0] - a[0]);
+  // náhled celé mapy bod po bodu (průhledné šedě)
+  const img = document.createElement('canvas');
+  img.width = W; img.height = H;
+  const id = new ImageData(W, H), u32 = new Uint32Array(id.data.buffer);
+  result.bytes.forEach((b, i) => { u32[i] = b >= 4 ? RGBA32[b] : 0xffb4b4b4; });
+  img.getContext('2d').putImageData(id, 0, 0);
+  const saved = guideStore()[projectId];
+  const done = {};
+  if (saved?.done && typeof saved.done === 'object') for (const [t, v] of Object.entries(saved.done)) if (Number(t) < n && Number.isInteger(v)) done[t] = v;
+  guide = {
+    W, H, TX, TZ, n, cols, hash, count, img, done,
+    bytes: result.bytes.slice(), base: buildSpot(), corner: null,
+    cur: Number.isInteger(saved?.cur) ? clampT(saved.cur, n) : 0, mark: null, sel: null,
+  };
+  guide.corner = { x: mapCorner(guide.base.x), z: mapCorner(guide.base.z) };
+  $('#guide-dialog').showModal();
+  guideShow();
+  $('#guide-map').focus();
+}
+
+const guideStatus = (t) => (guide.done[t] === undefined ? '' : guide.done[t] === guide.hash[t] ? 'done' : 'stale');
+const guideCol = (px, pz) => guide.cols.get(px + 1 + (pz + 1) * (guide.W + 2)) ?? [];
+/** Horní blok sloupce, který mapa uvidí (sklo je pro ni průhledné). */
+const guideTop = (col) => col.find(([, name]) => name !== GLASS) ?? null;
+
+/** Sloupec jako text shora dolů, stejné bloky za sebou sloučené: „Y 95–104 voda, Y 94 sklo“. */
+function guideColText(col) {
+  const runs = [];
+  for (const [y, name] of col) {
+    const last = runs.at(-1);
+    if (last && last.name === name && last.lo === y + 1) last.lo = y;
+    else runs.push({ name, hi: y, lo: y });
+  }
+  const Y = (y) => minus(guide.base.y + y);
+  return runs.map((r) => `${r.hi === r.lo ? `Y ${Y(r.hi)}` : `Y ${Y(r.lo)} až ${Y(r.hi)}`} ${blockCs(r.name).toLowerCase()}`).join(', ');
+}
+
+function guideShow() {
+  const g = guide, t = g.cur, tx = t % g.TX, tz = Math.floor(t / g.TX);
+  const status = guideStatus(t);
+  const maps = state.columns * state.rows;
+  const mapNo = Math.floor(tz / 8) * state.columns + Math.floor(tx / 8) + 1;
+  $('#guide-pos').textContent = `Dílek ${t + 1} z ${g.n}${maps > 1 ? ` (mapa ${mapNo})` : ''}${status === 'done' ? ' · postavený ✓' : ''}`;
+  // souřadnice dílku ve světě a rozsah výšek
+  const x0 = g.corner.x + tx * TILE, z0 = g.corner.z + tz * TILE;
+  const x1 = Math.min(x0 + TILE, g.corner.x + g.W) - 1, z1 = Math.min(z0 + TILE, g.corner.z + g.H) - 1;
+  let lo = Infinity, hi = -Infinity;
+  const counts = new Map();
+  const sx0 = tx === 0 ? 0 : tx * TILE + 1, sx1 = tx === g.TX - 1 ? g.W + 1 : tx * TILE + TILE;
+  const sz0 = tz === 0 ? 0 : tz * TILE + 1, sz1 = tz === g.TZ - 1 ? g.H + 1 : tz * TILE + TILE;
+  for (let sz = sz0; sz <= sz1; sz++) {
+    for (let sx = sx0; sx <= sx1; sx++) {
+      for (const [y, name] of g.cols.get(sx + sz * (g.W + 2)) ?? []) {
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+        if (y < lo) lo = y;
+        if (y > hi) hi = y;
+      }
+    }
+  }
+  const Y = (y) => minus(g.base.y + y);
+  $('#guide-where').textContent = `X ${minus(x0)} až ${minus(x1)}, Z ${minus(z0)} až ${minus(z1)}`
+    + (counts.size ? `, výška Y ${Y(lo)} až ${Y(hi)}.` : '. Celý dílek je průhledný, nic se v něm nestaví.')
+    + (tz === 0 && counts.size ? ` Nad dílkem je ještě pomocná řada (Z ${minus(g.corner.z - 1)}).` : '');
+  if (status === 'stale') $('#guide-where').textContent += ' Od označení se dílek změnil (upravená mapa nebo jiné bloky), zkontroluj ho.';
+  const done = $('#guide-done');
+  done.setAttribute('aria-pressed', String(status === 'done'));
+  done.textContent = status === 'done' ? '✓ Postaveno' : 'Označit postavený';
+  done.disabled = !counts.size;
+  $('#guide-prev').disabled = t === 0;
+  $('#guide-next').disabled = t === g.n - 1;
+  // postup celé stavby
+  let built = 0, left = 0;
+  for (let i = 0; i < g.n; i++) if (guideStatus(i) === 'done') built++; else left += g.count[i];
+  $('#guide-progress').textContent = built
+    ? `Postaveno ${built} z ${g.n} ${plural(g.n, 'dílku', 'dílků', 'dílků')}${left ? `, zbývá ${fmtN(left)} ${plural(left, 'blok', 'bloky', 'bloků')}.` : '. Celá stavba je hotová!'}`
+    : `Celkem ${fmtN(left)} ${plural(left, 'blok', 'bloky', 'bloků')} v ${g.n} ${plural(g.n, 'dílku', 'dílcích', 'dílcích')}.`;
+  // seznam bloků dílku
+  if (g.mark && !counts.has(g.mark)) g.mark = null;
+  const role = { [GLASS]: 'hráz a dno vody, mapa sklo nevidí', water: 'hloubka 1, 5 nebo 10 bloků dává odstín' };
+  $('#guide-legend').replaceChildren(...[...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name, k]) => {
+    const li = document.createElement('li'), b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.mark = name;
+    b.setAttribute('aria-pressed', String(g.mark === name));
+    b.title = 'Zvýraznit, kam blok patří';
+    const sw = document.createElement('span');
+    sw.className = name === GLASS ? 'swatch glass' : 'swatch';
+    const cid = BLOCK_ID.get(name);
+    if (name !== GLASS && cid !== undefined) sw.style.background = `rgb(${colorOfByte(cid * 4 + 1).rgb.join(' ')})`;
+    const what = document.createElement('span');
+    what.className = 'what';
+    what.textContent = blockCs(name);
+    const small = document.createElement('small');
+    const extra = name === HELPER && !blockPickUses(HELPER) ? 'pomocné, mapa je nevidí' : role[name];
+    small.textContent = [name, k >= 64 ? stacks(k) : '', extra].filter(Boolean).join(' · ');
+    what.append(small);
+    const num = document.createElement('span');
+    num.className = 'n';
+    num.textContent = fmtN(k);
+    b.append(sw, what, num);
+    li.append(b);
+    return li;
+  }));
+  $('#guide-help').textContent = 'Sever je nahoře, stejně jako na mapě. Číslo v políčku je výška (Y), ve které má blok ležet. '
+    + 'Kliknutím na políčko ukážeš celý sloupec i s tím, co patří pod blok, kliknutím na blok v seznamu zvýrazníš, kam ho položit. '
+    + `Souřadnice ve hře ukáže F3 (na Bedrocku Zobrazit souřadnice), hranice chunků F3 + G. Platí pro místo zadané v okně Jak postavit (X ${minus(g.base.x)}, Y ${minus(g.base.y)}, Z ${minus(g.base.z)}).`;
+  guideCell();
+  guideDraw();
+  guideOverview();
+}
+
+/** Je pomocný blok (kamení) zároveň vybraný blok některé barvy na mapě? */
+function blockPickUses(name) {
+  for (const [id] of BASE_COLORS) if (blockOf(id) === name && guide.bytes.some((b) => b >> 2 === id && b >= 4)) return true;
+  return false;
+}
+
+function guideCell() {
+  const g = guide, out = $('#guide-cell');
+  if (!g.sel) { out.textContent = ''; return; }
+  const tx = g.cur % g.TX, tz = Math.floor(g.cur / g.TX);
+  const px = tx * TILE + g.sel.c, pz = tz * TILE + g.sel.r;
+  const at = `X ${minus(g.corner.x + px)}, Z ${minus(g.corner.z + pz)}: `;
+  const col = guideCol(px, pz), list = guideColText(col);
+  const glass = col.some(([, name]) => name === GLASS) ? ' Sklo mapa nevidí.' : '';
+  const onlyGlass = col.length && col.every(([, name]) => name === GLASS);
+  if (pz < 0) {
+    out.textContent = !col.length ? `${at}nad mapou, tady nic není.`
+      : onlyGlass ? `${at}nad mapou jen sklo kolem vody: ${list}.${glass}`
+        : `${at}pomocná řada nad mapou: ${list}. Mapa ji nevidí, dává jen odstín prvnímu řádku.`;
+    return;
+  }
+  const b = g.bytes[pz * g.W + px];
+  if (b < 4) { out.textContent = `${at}průhledné místo, ${col.length ? `jen sklo kolem vody: ${list}.${glass}` : 'nic nestav.'}`; return; }
+  out.textContent = `${at}${list}.${glass}`;
+}
+
+function guideDraw() {
+  const g = guide, cv = $('#guide-grid');
+  const tx = g.cur % g.TX, tz = Math.floor(g.cur / g.TX);
+  const top = tz === 0 ? 1 : 0; // horní dílky mají navíc pomocnou řadu
+  const cw = Math.min(TILE, g.W - tx * TILE), rows = Math.min(TILE, g.H - tz * TILE) + top;
+  // široký displej: dílek vedle seznamu, velikost políček podle výšky okna; úzký: podle šířky
+  const wide = matchMedia('(min-width: 860px)').matches;
+  const fit = wide ? (Math.min(innerHeight * 0.84, 820) - 120) / (TILE + 1) : ($('#guide-dialog .dialog-body').clientWidth - 36) / TILE;
+  const cell = Math.max(16, Math.min(30, Math.floor(fit)));
+  const dpr = window.devicePixelRatio || 1;
+  cv.style.width = `${cell * cw}px`;
+  cv.style.height = `${cell * rows}px`;
+  cv.width = Math.round(cell * cw * dpr);
+  cv.height = Math.round(cell * rows * dpr);
+  cv.dataset.cell = cell;
+  cv.dataset.top = top;
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = `650 ${Math.max(8, Math.round(cell * 0.36))}px system-ui, -apple-system, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const css = getComputedStyle(document.documentElement);
+  const surface = css.getPropertyValue('--surface').trim() || '#fff';
+  const accent = css.getPropertyValue('--accent').trim() || '#3f7a1f';
+  const stone = colorOfByte(11 * 4 + 1).rgb;
+  for (let r = 0; r < rows; r++) {
+    const pz = tz * TILE + r - top;
+    for (let c = 0; c < cw; c++) {
+      const px = tx * TILE + c, x = c * cell, y = r * cell;
+      const col = guideCol(px, pz), topBlock = guideTop(col);
+      const b = pz < 0 ? (topBlock ? -1 : 0) : g.bytes[pz * g.W + px];
+      let rgb = null;
+      if (b === -1) rgb = stone;
+      else if (b >= 4) rgb = colorOfByte(b).rgb;
+      if (rgb) {
+        ctx.fillStyle = `rgb(${rgb.join(' ')})`;
+        ctx.fillRect(x, y, cell, cell);
+      } else {
+        // průhledné: šachovnice
+        ctx.fillStyle = '#d7d7d0'; ctx.fillRect(x, y, cell, cell);
+        ctx.fillStyle = '#ecece6'; ctx.fillRect(x, y, cell / 2, cell / 2); ctx.fillRect(x + cell / 2, y + cell / 2, cell / 2, cell / 2);
+      }
+      if (b === -1) { // pomocná řada šrafovaně
+        ctx.strokeStyle = 'rgb(255 255 255 / .28)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(x, y + cell); ctx.lineTo(x + cell, y); ctx.stroke();
+      }
+      const dim = g.mark && !col.some(([, name]) => name === g.mark);
+      if (dim) { ctx.fillStyle = surface; ctx.globalAlpha = 0.8; ctx.fillRect(x, y, cell, cell); ctx.globalAlpha = 1; }
+      if (topBlock && rgb) {
+        const light = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114 > 140;
+        ctx.fillStyle = dim ? 'rgb(128 128 128 / .7)' : light ? '#16180f' : '#fff';
+        ctx.fillText(String(g.base.y + topBlock[0]), x + cell / 2, y + cell / 2 + 0.5);
+        // podpěra pod blokem: trojúhelníček v rohu
+        if (!dim && needsSupport(topBlock[1]) && col.some(([yy, name]) => name === HELPER && yy === topBlock[0] - 1)) {
+          ctx.beginPath(); ctx.moveTo(x + 1, y + cell - 1); ctx.lineTo(x + 1 + cell * 0.28, y + cell - 1); ctx.lineTo(x + 1, y + cell - 1 - cell * 0.28); ctx.closePath(); ctx.fill();
+        }
+      }
+    }
+  }
+  // mřížka: každé políčko tence, po 4 výrazněji (snáz se počítá)
+  for (let i = 0; i <= cw; i++) {
+    ctx.fillStyle = i % 4 ? 'rgb(0 0 0 / .16)' : 'rgb(0 0 0 / .42)';
+    ctx.fillRect(Math.min(i * cell, cell * cw - 1) - (i % 4 ? 0 : 0.5), 0, i % 4 ? 1 : 1.5, cell * rows);
+  }
+  for (let j = 0; j <= rows; j++) {
+    const k = j - top;
+    ctx.fillStyle = k % 4 || k < 0 ? 'rgb(0 0 0 / .16)' : 'rgb(0 0 0 / .42)';
+    ctx.fillRect(0, Math.min(j * cell, cell * rows - 1) - (k % 4 ? 0 : 0.5), cell * cw, k % 4 ? 1 : 1.5);
+  }
+  if (g.sel && g.sel.c < cw && g.sel.r + top < rows) {
+    const x = g.sel.c * cell, y = (g.sel.r + top) * cell;
+    ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.strokeRect(x + 1.5, y + 1.5, cell - 3, cell - 3);
+    ctx.lineWidth = 2; ctx.strokeStyle = accent; ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+  }
+}
+
+function guideOverview() {
+  const g = guide, cv = $('#guide-map');
+  const scale = Math.min(2, 176 / Math.max(g.W, g.H));
+  const w = Math.round(g.W * scale), h = Math.round(g.H * scale), dpr = window.devicePixelRatio || 1;
+  cv.style.width = `${w}px`; cv.style.height = `${h}px`;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  cv.dataset.scale = scale;
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(g.img, 0, 0, w, h);
+  const s = TILE * scale;
+  for (let t = 0; t < g.n; t++) {
+    const st = guideStatus(t);
+    if (!st) continue;
+    const x = (t % g.TX) * s, y = Math.floor(t / g.TX) * s;
+    ctx.fillStyle = st === 'done' ? 'rgb(40 120 30 / .62)' : 'rgb(214 140 0 / .55)';
+    ctx.fillRect(x, y, s, s);
+    if (st === 'done' && s >= 12) {
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1.5, s / 9);
+      ctx.beginPath(); ctx.moveTo(x + s * 0.25, y + s * 0.52); ctx.lineTo(x + s * 0.43, y + s * 0.7); ctx.lineTo(x + s * 0.76, y + s * 0.32); ctx.stroke();
+    }
+  }
+  ctx.fillStyle = 'rgb(0 0 0 / .3)';
+  for (let i = 1; i < g.TX; i++) ctx.fillRect(Math.round(i * s), 0, 1, h);
+  for (let j = 1; j < g.TZ; j++) ctx.fillRect(0, Math.round(j * s), w, 1);
+  const x = (g.cur % g.TX) * s, y = Math.floor(g.cur / g.TX) * s;
+  ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeRect(x + 0.5, y + 0.5, s - 1, s - 1);
+  ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.strokeRect(x + 0.5, y + 0.5, s - 1, s - 1);
+}
+
+function guideGo(t) {
+  if (!guide || t < 0 || t >= guide.n || t === guide.cur) return;
+  guide.cur = t;
+  guide.sel = null;
+  guideSave();
+  guideShow();
+}
+
+$('#guide-open').addEventListener('click', openGuide);
+$('#guide-prev').addEventListener('click', () => guideGo(guide.cur - 1));
+$('#guide-next').addEventListener('click', () => guideGo(guide.cur + 1));
+$('#guide-done').addEventListener('click', () => {
+  const g = guide, t = g.cur;
+  if (guideStatus(t) === 'done') delete g.done[t];
+  else g.done[t] = g.hash[t];
+  guideSave();
+  guideShow();
+});
+$('#guide-map').addEventListener('click', (e) => {
+  const s = TILE * Number($('#guide-map').dataset.scale);
+  const tx = Math.floor(e.offsetX / s), tz = Math.floor(e.offsetY / s);
+  if (tx >= 0 && tx < guide.TX && tz >= 0 && tz < guide.TZ) guideGo(tz * guide.TX + tx);
+});
+$('#guide-map').addEventListener('keydown', (e) => {
+  const g = guide, tx = g.cur % g.TX, tz = Math.floor(g.cur / g.TX);
+  const to = { ArrowLeft: [tx - 1, tz], ArrowRight: [tx + 1, tz], ArrowUp: [tx, tz - 1], ArrowDown: [tx, tz + 1] }[e.key];
+  if (!to) return;
+  e.preventDefault();
+  if (to[0] >= 0 && to[0] < g.TX && to[1] >= 0 && to[1] < g.TZ) guideGo(to[1] * g.TX + to[0]);
+});
+function guideSelect(c, r) {
+  guide.sel = { c, r };
+  guideCell();
+  guideDraw();
+}
+$('#guide-grid').addEventListener('click', (e) => {
+  const cv = $('#guide-grid'), cell = Number(cv.dataset.cell), top = Number(cv.dataset.top);
+  const c = Math.floor(e.offsetX / cell), r = Math.floor(e.offsetY / cell) - top;
+  guideSelect(c, r);
+});
+$('#guide-grid').tabIndex = 0;
+$('#guide-grid').addEventListener('keydown', (e) => {
+  const g = guide, tx = g.cur % g.TX, tz = Math.floor(g.cur / g.TX);
+  const cw = Math.min(TILE, g.W - tx * TILE), ch = Math.min(TILE, g.H - tz * TILE), top = tz === 0 ? 1 : 0;
+  const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (!d) return;
+  e.preventDefault();
+  const s = g.sel ?? { c: 0, r: 0 };
+  guideSelect(Math.min(cw - 1, Math.max(0, s.c + (g.sel ? d[0] : 0))), Math.min(ch - 1, Math.max(-top, s.r + (g.sel ? d[1] : 0))));
+});
+$('#guide-legend').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-mark]');
+  if (!b) return;
+  guide.mark = guide.mark === b.dataset.mark ? null : b.dataset.mark;
+  $$('#guide-legend [data-mark]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.mark === guide.mark)));
+  guideDraw();
+});
+$('#guide-dialog [data-close]').addEventListener('click', () => $('#guide-dialog').close());
+$('#guide-dialog').addEventListener('close', () => { if ($('#build-dialog').open) $('#guide-open').focus(); });
+new ResizeObserver(() => { if ($('#guide-dialog').open && guide) guideDraw(); }).observe($('#guide-dialog'));
+
 /** Obrázek map zvětšený celými násobky (ostré body) na nejvýš 2048 bodů. */
 async function pngBlob() {
   await fresh();
