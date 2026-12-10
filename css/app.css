@@ -279,6 +279,11 @@ html { scroll-padding-top: calc(var(--header) + 8px); } /* prvek, na který se s
 #overlay .split-arrows { fill: none; stroke: #2a2f25; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #view[data-view='compare'] { cursor: ew-resize; }
 #overlay .tag-text { fill: #fff; font: 700 11px 'Figtree', system-ui, sans-serif; text-anchor: middle; }
+/* chunky 16 × 16: tenké čáry, aby mapa zůstala vidět */
+#overlay .chunk-b { fill: none; stroke: rgb(0 0 0 / .32); stroke-width: 2px; vector-effect: non-scaling-stroke; shape-rendering: crispEdges; }
+#overlay .chunk-w { fill: none; stroke: rgb(255 255 255 / .62); stroke-width: 1px; vector-effect: non-scaling-stroke; shape-rendering: crispEdges; }
+#overlay .ctag { fill: rgb(0 0 0 / .5); }
+#overlay .ctag-text { fill: #fff; font: 650 10px 'Figtree', system-ui, sans-serif; text-anchor: middle; }
 #overlay .sel { fill: none; stroke: var(--accent-text); stroke-width: 2px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 #overlay .sel.cut { stroke: #e5484d; stroke-dasharray: 3 3; } /* nápis přesahuje mapu, kus se uřízne */
 body.file-over .canvas-wrap, body.file-over .drop { outline: 3px dashed var(--accent); outline-offset: -3px; }

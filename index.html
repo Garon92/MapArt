@@ -210,6 +210,7 @@
           <button class="btn small ghost" type="button" id="paint-clear" hidden>Smazat kreslení</button>
           <label class="frames-opt" id="wall-opt" hidden title="Na jaké zdi budou mapy viset: jedna kostka zdi je jedna mapa">Zeď <select class="mini-select" id="wall-kind"></select></label>
           <label class="frames-opt" id="frames-opt" hidden title="Průhlednými body prosvitne v obyčejném rámečku jeho pozadí, v neviditelném zeď"><input type="checkbox" id="invisible-frames"> Neviditelné rámečky</label>
+          <label class="frames-opt" id="chunks-opt" hidden title="Hranice chunků 16 × 16 bloků, očíslované stejně jako dílky v návodu Jak postavit… (klávesa C)"><input type="checkbox" id="show-chunks"> Chunky</label>
         </div>
       </div>
     </section>
@@ -635,7 +636,7 @@
         <li>Na stavbu z bloků přepni v části Barvy paletu na <em>Tři odstíny</em> (schody) nebo <em>Jeden odstín</em> (naplocho). Nejtmavší odstín z bloků postavit nejde.</li>
         <li>Volba <em>Bloky</em> pod paletou: <em>Bez drahých bloků</em> vynechá barvy, které jdou postavit jen z bloků z devíti drahých surovin (železo, zlato, diamant, smaragd, lapis, redstone), <em>Jen vlna a koberce</em> nechá jen 16 barev vlny. Platí pro celou mapu, i pro pozadí, ohraničení a nápisy.</li>
         <li>Kolik bloků budeš potřebovat, ukáže v části <em>Použité barvy</em> přepínač <em>Bloky na stavbu</em>, ve stacích a shulkerech. U víc map vybereš i jednu mapu, náhled ji orámuje. <em>Kopírovat seznam</em> ho dá do schránky, třeba do zprávy kamarádovi, který pomáhá stavět.</li>
-        <li><em>Jak postavit…</em> (v části Stáhnout nebo u seznamu bloků) ukáže, jak mapu postavit z bloků. <em>Postup po dílcích</em> rozdělí mapu na chunky 16 × 16 bloků a u každého bloku ukáže barvu a výšku Y, postavené dílky si odškrtáš (hodí se bez modů i hráčům z Bedrocku na Java serveru). <em>Soubor stavby</em> je celá stavba pro mod Litematica nebo pro příkaz <code>/place</code>. Výšky schodů, vodu i řadu bloků nad mapou spočítá sám, mapa ze stavby vyjde stejně jako náhled.</li>
+        <li><em>Jak postavit…</em> (v části Stáhnout nebo u seznamu bloků) ukáže, jak mapu postavit z bloků. <em>Postup po dílcích</em> rozdělí mapu na chunky 16 × 16 bloků a u každého bloku ukáže barvu a výšku Y, postavené dílky si odškrtáš (hodí se bez modů i hráčům z Bedrocku na Java serveru). Volba <em>Chunky</em> pod náhledem (klávesa C) ukáže stejné dílky i přes mapu, s čísly při přiblížení a číslem dílku v popisku pod myší. <em>Soubor stavby</em> je celá stavba pro mod Litematica nebo pro příkaz <code>/place</code>. Výšky schodů, vodu i řadu bloků nad mapou spočítá sám, mapa ze stavby vyjde stejně jako náhled.</li>
         <li>Bloky se značkou ⇄ jdou v seznamu vyměnit: po kliknutí nabídne jiné bloky se stejnou barvou na mapě, třeba březová prkna místo písku nebo koberce místo vlny. Volba platí pro všechny mapy v tomhle prohlížeči a projeví se v seznamu, v kopírovaném textu i v souboru stavby. Každý nabízený blok je vyzkoušený na mapě ve hře.</li>
         <li>Hnědou barvu hlíny staví hrubá hlína (<em>coarse_dirt</em>, z hlíny a štěrku). Na obyčejnou hlínu by časem přerostla tráva ze sousedních bloků a mapa by zezelenala, proto se obyčejná hlína nenabízí (ani led, ten taje).</li>
       </ul>
@@ -665,7 +666,8 @@
           <tr><td><kbd>F</kbd></td><td>Najít barvu kliknutím do obrázku (Použité barvy)</td></tr>
           <tr><td><kbd>Shift</kbd> + klik</td><td>Rovná čára tužkou nebo gumou od posledního bodu</td></tr>
           <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Menší a větší štětec nebo nálepka</td></tr>
-          <tr><td><kbd>M</kbd></td><td>Mřížka: štětec kreslí velké body vedle sebe (pixel art)</td></tr>
+          <tr><td><kbd>C</kbd></td><td>Hranice chunků 16 × 16 v náhledu, očíslované jako dílky v návodu na stavbu</td></tr>
+        <tr><td><kbd>M</kbd></td><td>Mřížka: štětec kreslí velké body vedle sebe (pixel art)</td></tr>
           <tr><td><kbd>Z</kbd></td><td>Zrcadlo: kreslí souměrně zleva doprava, shora dolů nebo do čtyř, dalším stiskem přepneš</td></tr>
           <tr><td>Šipky, se <kbd>Shift</kbd> o 8</td><td>Posun vybraného nápisu nebo obrázku o bod (klikni nejdřív do náhledu), při porovnání posun dělicí čáry</td></tr>
           <tr><td><kbd data-del>Delete</kbd></td><td>Smazat vybraný nápis</td></tr>

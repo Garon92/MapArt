@@ -1376,6 +1376,7 @@ function layoutView() {
   for (const n of result.counts.values()) shown += n;
   $('#frames-opt').hidden = view !== 'frames' || shown === W * H; // přepínač jen když má mapa průhledná místa
   $('#wall-opt').hidden = view !== 'frames';
+  $('#chunks-opt').hidden = view !== 'result';
   $('#zoom-label').textContent = (autoView ? 'auto · ' : '') + fmtScale(viewScale);
   drawOverlay(cw, ch);
 }
@@ -1388,6 +1389,7 @@ function drawOverlay(cw, ch) {
   const parts = [];
   const k = 1 / viewScale;
   const many = state.columns * state.rows > 1;
+  if (showChunks && view === 'result') parts.push(chunkLines(k));
   if (view !== 'frames' && view !== 'compare' && many) {
     for (let c = 1; c < state.columns; c++) {
       parts.push(`<line class="grid-b" x1="${c * MAP}" y1="0" x2="${c * MAP}" y2="${result.H}"/><line class="grid-w" x1="${c * MAP}" y1="0" x2="${c * MAP}" y2="${result.H}"/>`);
@@ -1441,6 +1443,39 @@ function drawOverlay(cw, ch) {
   updateGrid();
   updateMirror();
 }
+
+// ---------- chunky: mřížka 16 × 16 bloků přes náhled, čísla jako dílky v návodu na stavbu ----------
+const CHUNKS_KEY = 'mapart-chunky';
+let showChunks = false;
+try { showChunks = localStorage.getItem(CHUNKS_KEY) === '1'; } catch { /* soukromé okno */ }
+/** Čáry po 16 bodech (hranice map mají vlastní) a při přiblížení čísla dílků v levém dolním rohu. */
+function chunkLines(k) {
+  const { W, H } = result, cs = 16 / k; // chunk na obrazovce v bodech
+  if (cs < 5) return ''; // moc husté, čáry by mapu jen zašedily
+  let d = '';
+  for (let x = 16; x < W; x += 16) if (x % MAP) d += `M${x} 0V${H}`;
+  for (let y = 16; y < H; y += 16) if (y % MAP) d += `M0 ${y}H${W}`;
+  let out = d ? `<path class="chunk-b" d="${d}"/><path class="chunk-w" d="${d}"/>` : '';
+  if (cs >= 44) {
+    const TX = W / 16;
+    for (let tz = 0; tz < H / 16; tz++) {
+      for (let tx = 0; tx < TX; tx++) {
+        const n = String(tz * TX + tx + 1), w = n.length * 6 + 7;
+        out += `<g transform="translate(${tx * 16 + 2 * k} ${(tz + 1) * 16 - 16 * k}) scale(${k})"><rect class="ctag" width="${w}" height="14" rx="4"/><text class="ctag-text" x="${w / 2}" y="10.5">${n}</text></g>`;
+      }
+    }
+  }
+  return out;
+}
+function setChunks(on) {
+  showChunks = on;
+  try { localStorage.setItem(CHUNKS_KEY, on ? '1' : '0'); } catch { /* jen teď */ }
+  $('#show-chunks').checked = on;
+  if (on && view !== 'result') setView('result');
+  else layoutView();
+}
+$('#show-chunks').checked = showChunks;
+$('#show-chunks').addEventListener('change', (e) => setChunks(e.target.checked));
 
 /** Tlačítko Zrcadlo a osa přes náhled, ať je vidět, podle čeho se kresba zrcadlí. */
 function updateMirror() {
@@ -1536,7 +1571,8 @@ function hoverInfo(e) {
   const n = Math.floor(y / MAP) * state.columns + Math.floor(x / MAP) + 1;
   const where = state.columns * state.rows > 1 ? `mapa ${n}, ` : '';
   const what = c ? `${c.name}, ${SHADE_NAMES[c.shade]} (blok ${blockOf(c.id)})` : 'průhledné';
-  updateInfo(`${where}bod ${x % MAP} × ${y % MAP}: ${what}`);
+  const chunk = showChunks && view === 'result' ? `, dílek ${Math.floor(y / 16) * (result.W / 16) + Math.floor(x / 16) + 1}` : '';
+  updateInfo(`${where}bod ${x % MAP} × ${y % MAP}${chunk}: ${what}`);
 }
 
 // ---------- tažení, kolečko, šipky ----------
@@ -2813,6 +2849,7 @@ document.addEventListener('keydown', (e) => {
   else if (tools[key]) shapeTool(tools[key]);
   else if (e.key === '[' || e.key === ']') stepSize(e.key === ']' ? 1 : -1);
   else if (key === 'm') toggleGrid();
+  else if (key === 'c') setChunks(view !== 'result' || !showChunks); // z jiného pohledu rovnou ukázat mapu s chunky
   else if (key === 'z') cycleMirror();
   else if (e.key === '+' || e.key === '=') setViewZoom(1);
   else if (e.key === '-') setViewZoom(-1);
