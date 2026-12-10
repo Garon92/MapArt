@@ -2604,11 +2604,13 @@ $('#zoom-label').addEventListener('click', () => { autoView = true; layoutView()
 new ResizeObserver(() => { if (autoView) layoutView(); else if (view === 'frames' && result) alignWall(); }).observe(wrap);
 
 // ---------- historie (zpět / znovu) ----------
-let past = [];
-let future = [];
+// Krok historie je stav jako text a obrázek, který k němu patří: Zpět vrátí i vyměněný obrázek.
+let past = [];   // { s, src }
+let future = []; // { s, src }
 let fromStart = ''; // mapa je čerstvě ze šablony ('template') nebo z ukázky ('sample'), viz untouchedStart
 const SAMPLE_NAME = 'Ukázková krajina.jpg'; // jméno obrázku z ukázky (openSample)
 let snap = null;
+let snapSrc = null; // obrázek ke stavu snap
 let commitTimer = 0;
 let saveTimer = 0;
 
@@ -2621,20 +2623,35 @@ function resetHistory() {
   past = [];
   future = [];
   snap = snapshot();
+  snapSrc = source;
   updateUndo();
 }
 
 function commit() {
   clearTimeout(commitTimer);
   const s = snapshot();
-  if (s === snap) return;
+  if (s === snap && source === snapSrc) return;
   if (snap !== null) {
-    past.push(snap);
+    past.push({ s: snap, src: snapSrc });
     if (past.length > 100) past.shift();
   }
   future = [];
   snap = s;
+  snapSrc = source;
+  trimImages();
   updateUndo();
+}
+
+// Každý obrázek v historii zabírá paměť (zmenšená fotka i s náhledy klidně desítky MB): kromě
+// současného stačí tři předchozí, ke starším už Zpět nedojde.
+const KEEP_IMAGES = 3;
+function trimImages() {
+  const seen = new Set([source]);
+  for (let i = past.length - 1; i >= 0; i--) {
+    if (seen.has(past[i].src)) continue;
+    if (seen.size > KEEP_IMAGES) { past = past.slice(i + 1); return; }
+    seen.add(past[i].src);
+  }
 }
 
 /** Po každé změně: za chvíli uložit do historie a do prohlížeče. */
@@ -2679,7 +2696,7 @@ let archiveTimer = 0;
 // jedním klepnutím otevřít znovu a seznam by se plnil nezměněnými přáními, prázdnými kresbami „Bez názvu“
 // a ukázkovými krajinami.
 const untouchedStart = () => (fromStart === 'sample' ? source?.name === SAMPLE_NAME : fromStart === 'template' && !source)
-  && !past.length && snapshot() === snap;
+  && !past.length && snapshot() === snap && source === snapSrc;
 function scheduleArchive() {
   clearTimeout(archiveTimer);
   archiveTimer = setTimeout(archiveNow, 1200);
@@ -2939,7 +2956,13 @@ async function openArchived(id) {
   }
 }
 
-function restore(s) {
+function restore({ s, src }) {
+  if (src !== source) {
+    source = src;
+    if (source) store.set('source', { url: source.url, name: source.name });
+    else store.del('source');
+    autoView = true;
+  }
   setState(sanitize(JSON.parse(s)));
   if (selected >= state.texts.length) selected = -1;
   syncPanel();
@@ -2948,6 +2971,7 @@ function restore(s) {
   // sanitize vrací klíče v pevném pořadí, uložený řetězec je mohl mít jinak (nový nápis, výchozí stav):
   // srovnává se s obnoveným stavem, jinak by další commit vzal obnovení za změnu a smazal Znovu
   snap = snapshot();
+  snapSrc = source;
 }
 
 function undo() {
@@ -2956,9 +2980,8 @@ function undo() {
   endStroke(); // rozdělaný tah se uloží a vrátí celý
   commit();
   if (!past.length) return;
-  future.push(snap);
-  snap = past.pop();
-  restore(snap);
+  future.push({ s: snap, src: snapSrc });
+  restore(past.pop());
   updateUndo();
 }
 
@@ -2967,14 +2990,13 @@ function redo() {
   endStroke();
   commit();
   if (!future.length) return;
-  past.push(snap);
-  snap = future.pop();
-  restore(snap);
+  past.push({ s: snap, src: snapSrc });
+  restore(future.pop());
   updateUndo();
 }
 
 function updateUndo() {
-  $('#undo').disabled = !past.length && snapshot() === snap;
+  $('#undo').disabled = !past.length && snapshot() === snap && source === snapSrc;
   $('#redo').disabled = !future.length;
 }
 
@@ -5897,7 +5919,8 @@ function stash() {
 }
 
 function unstash(prev) {
-  if (prev.projectId) setProject(prev.projectId);
+  const other = Boolean(prev.projectId) && prev.projectId !== projectId; // otevřený soubor je jiná mapa
+  if (other) setProject(prev.projectId);
   source = prev.source;
   setState(sanitize(JSON.parse(prev.state)));
   if (source) store.set('source', { url: source.url, name: source.name });
@@ -5908,11 +5931,19 @@ function unstash(prev) {
   showEditor();
   syncPanel();
   render();
+  if (!other) { commit(); return; }
   resetHistory();
   fromStart = prev.fromStart || '';
 }
 
-const undoAction = (prev) => (prev ? { action: { label: 'Vrátit', run: () => unstash(prev) } } : {});
+// Vrátit z hlášky: když se od výměny nic dalšího nezměnilo, je to obyčejné Zpět (Znovu ji zase vrátí)
+function undoSwap(prev) {
+  commit();
+  const last = past.at(-1);
+  if (!shape && !placing && prev.projectId === projectId && last?.s === prev.state && last.src === prev.source) undo();
+  else unstash(prev);
+}
+const undoAction = (prev) => (prev ? { action: { label: 'Vrátit', run: () => undoSwap(prev) } } : {});
 
 async function openProject(file) {
   let data;
@@ -6020,7 +6051,8 @@ async function openImage(file, { grid = null, message = '' } = {}) {
   showEditor();
   syncPanel();
   render();
-  resetHistory();
+  // v rozdělané mapě je výměna obrázku krok v historii: Zpět vrátí předchozí obrázek i s kresbou
+  if (prev) commit(); else resetHistory();
   saveNow();
   const note = look.empty ? 'Je celý průhledný, na mapách z něj nic nebude.'
     : small ? 'Je malý, zapnul jsem ostré pixely a vypnul rozptyl barev.'
@@ -6596,7 +6628,7 @@ async function useSkin(rawName, bedrock, part, label) {
   showEditor();
   syncPanel();
   render();
-  resetHistory();
+  if (prev) commit(); else resetHistory();
   saveNow();
   toast(`Postavička hráče ${name} je načtená.${note}`, undoAction(prev));
 }
