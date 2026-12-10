@@ -1,6 +1,7 @@
 // MapArt: obrázek na mapy do Minecraftu. Všechno běží v prohlížeči, obrázek nikam neodchází.
 import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, RGBA32, colorOfByte } from './palette.js';
-import { MAP, DITHERS, quantize, adjust, sharpen, cutBackground, nearestByte, gradientStops, bytesToRgba, paintText, colorCounts, topColorShare } from './convert.js';
+import { MAP, DITHERS, quantize, adjust, sharpen, cutBackground, nearestByte, gradientStops, bytesToRgba, paintText, colorCounts, topColorShare, splitTiles } from './convert.js';
+import { FIRST_ID, mapDat, zipStored, giveCommand } from './mapdat.js';
 import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
 import { pixelTextMask, missingChars, glyph, SYMBOL_GROUPS, LINE, CAP } from './pixelfont.js';
 import { LAYER, encodeLayer, decodeLayer, line, region, ellipse, rectOutline, constrain } from './paint.js';
@@ -4474,6 +4475,118 @@ $('#share').addEventListener('click', async () => {
   }
 });
 $('#download-top').addEventListener('click', exportFile);
+
+// ---------- mapy do vlastního světa (Java, hra jednoho hráče) ----------
+// Čísla map: každá mapa (projekt) dostane svůj úsek od FIRST_ID dál a pamatuje si ho, takže znovu
+// stažená mapa přepíše své staré soubory (mapy ve světě se změní), ale jiná mapa nepřepíše tuhle.
+const DAT_KEY = 'mapart-dat';
+function datFirstId(count) {
+  let st = null;
+  try { st = JSON.parse(localStorage.getItem(DAT_KEY)); } catch { /* soukromé okno */ }
+  if (!st || !Number.isInteger(st.next) || !st.projects || typeof st.projects !== 'object') {
+    // začátek náhodně po tisících, ať se mapy z dvou počítačů ve stejném světě skoro jistě nepotkají
+    st = { next: FIRST_ID + 1000 * Math.floor(Math.random() * 800), projects: {} };
+  }
+  const key = projectId || 'bez-mapy';
+  const mine = st.projects[key];
+  if (mine && Number.isInteger(mine.first) && mine.count >= count) mine.at = Date.now();
+  else {
+    st.projects[key] = { first: st.next, count, at: Date.now() };
+    st.next += count;
+  }
+  st.projects = Object.fromEntries(Object.entries(st.projects).sort((a, b) => b[1].at - a[1].at).slice(0, 60));
+  try { localStorage.setItem(DAT_KEY, JSON.stringify(st)); } catch { /* čísla platí aspoň teď */ }
+  return st.projects[key].first;
+}
+
+let datPlan = null; // { first, items: [{ id, label, command, colors }], cut }
+function datLabel(t, n) {
+  return n > 1 ? `Mapa ${t.row * state.columns + t.col + 1} · řádek ${t.row + 1}, sloupec ${t.col + 1}` : 'Mapa';
+}
+async function openDat() {
+  if (!result || document.querySelector('dialog[open]')) return;
+  await fresh();
+  const tiles = splitTiles(result.bytes, state.columns, state.rows);
+  const n = tiles.length, first = datFirstId(n);
+  const name = state.item.name.trim(), lore = loreLines();
+  const items = tiles.map((t, i) => {
+    const parts = n > 1 ? [`Díl ${i + 1}/${n} · řádek ${t.row + 1}, sloupec ${t.col + 1}`, `Díl ${i + 1}/${n}`] : [];
+    const { command, cut } = giveCommand(first + i, { name, color: state.item.nameColor, lore, parts });
+    return { id: first + i, label: datLabel(t, n), command, cut, colors: t.colors };
+  });
+  datPlan = { first, items, cut: items.some((it) => it.cut) };
+  const last = first + n - 1;
+  $('#dat-files').textContent = n > 1 ? `soubory ${first}.dat až ${last}.dat` : `soubor ${first}.dat`;
+  $('#dat-each').textContent = n > 1 ? 'příkaz pro každou mapu' : 'tenhle příkaz';
+  $('#dat-commands').replaceChildren(...items.map((it, i) => {
+    const li = document.createElement('li');
+    const label = document.createElement('strong');
+    label.textContent = it.label;
+    const code = document.createElement('code');
+    code.textContent = it.command;
+    code.title = it.command;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn small';
+    b.dataset.copy = String(i);
+    b.textContent = 'Kopírovat';
+    b.setAttribute('aria-label', `Kopírovat příkaz: ${it.label}`);
+    li.append(label, code, b);
+    return li;
+  }));
+  const range = n > 1 ? `čísla ${first}–${last}` : `číslo ${first}`;
+  $('#dat-note').textContent = `Mapy mají ${range}, takže nepřepíšou mapy, které ve světě už máš. Když tuhle mapu upravíš a stáhneš znovu, dostane stejná čísla: nové soubory přepiš přes staré a mapy ve světě se změní.`
+    + (datPlan.cut ? ' Popisek se do příkazu celý nevešel (chat unese jen 256 znaků), ve hře bude kratší.' : '');
+  $('#dat-dialog').showModal();
+  $('#dat-download').focus();
+}
+
+function datGuide() {
+  const { first, items } = datPlan;
+  const n = items.length, last = first + n - 1;
+  return [
+    'Mapy do vlastního světa (Minecraft Java 26.1 a novější, hra jednoho hráče)',
+    '',
+    '1. Svět zavři. U něj v Minecraftu klikni na Upravit → Otevřít složku světa (Edit → Open World Folder).',
+    '2. Ve složce světa otevři data → minecraft → maps (když tam složka maps není, vytvoř ji).',
+    `3. Zkopíruj do ní ${n > 1 ? `soubory ${first}.dat až ${last}.dat` : `soubor ${first}.dat`} z tohohle ZIPu.`,
+    `4. Otevři svět a napiš do chatu (klávesa T) ${n > 1 ? 'tyhle příkazy, každý zvlášť' : 'tenhle příkaz'}:`,
+    '',
+    ...items.flatMap((it) => [it.label, it.command, '']),
+    'Příkazy jdou jen se zapnutými cheaty. Když je svět nemá: Esc → Otevřít v síti LAN → Povolit cheaty → Spustit svět v síti LAN.',
+    `Mapy mají ${n > 1 ? `čísla ${first}–${last}` : `číslo ${first}`}, takže nepřepíšou mapy, které ve světě už máš.`,
+    '',
+    'Vyrobeno v MapArtu: https://garon92.github.io/MapArt/',
+  ].join('\r\n');
+}
+
+$('#dat-open').addEventListener('click', openDat);
+$('#dat-download').addEventListener('click', () => {
+  if (!datPlan) return;
+  const files = datPlan.items.map((it) => ({ name: `${it.id}.dat`, data: mapDat(it.colors) }));
+  files.push({ name: 'navod.txt', data: new TextEncoder().encode(`\ufeff${datGuide()}\r\n`) });
+  const name = `${baseName()}-do-sveta.zip`;
+  download(new Blob([zipStored(files)], { type: 'application/zip' }), name);
+  toast(`Staženo: ${name}. V něm jsou soubory map a návod s příkazy.`);
+});
+$('#dat-commands').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-copy]');
+  const it = b && datPlan?.items[Number(b.dataset.copy)];
+  if (!it) return;
+  try {
+    await navigator.clipboard.writeText(it.command);
+    b.textContent = 'Zkopírováno';
+    setTimeout(() => { b.textContent = 'Kopírovat'; }, 1600);
+  } catch {
+    // bez schránky aspoň označit text, ať jde zkopírovat ručně
+    const sel = getSelection(), range = document.createRange();
+    range.selectNodeContents(b.previousElementSibling);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    toast('Do schránky to nešlo, příkaz je označený, zkopíruj ho ručně. Je i v návodu v ZIPu.');
+  }
+});
+$('#dat-dialog [data-close]').addEventListener('click', () => $('#dat-dialog').close());
 
 /** Obrázek map zvětšený celými násobky (ostré body) na nejvýš 2048 bodů. */
 async function pngBlob() {

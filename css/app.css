@@ -132,6 +132,15 @@ html { scroll-padding-top: calc(var(--header) + 8px); } /* prvek, na který se s
 .recent-item:hover :is(.recent-del, .recent-dup), :is(.recent-del, .recent-dup):focus-visible { opacity: 1; }
 @media (hover: none) { .recent-del, .recent-dup { opacity: 1; } }
 @media (pointer: coarse) { .recent-del, .recent-dup { width: 32px; height: 32px; } .recent-dup { right: 42px; } }
+/* mapy do vlastního světa (Java) */
+.dat-steps { margin: 8px 0 6px; padding-left: 20px; color: var(--muted); font-size: 14px; }
+.dat-steps > li { margin: 8px 0; }
+.dat-steps em { font-style: normal; font-weight: 650; color: var(--ink); }
+.dat-commands { display: grid; gap: 6px; max-height: min(260px, 34vh); overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; }
+.dat-commands li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1px 10px; padding: 6px 6px 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.dat-commands strong { color: var(--ink); font-size: 13px; font-weight: 650; }
+.dat-commands code { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.dat-commands button { grid-column: 2; grid-row: 1 / span 2; }
 .copy-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 24px 0 6px; padding: 0; list-style: none; counter-reset: step; text-align: left; }
 .steps li { position: relative; padding: 10px 12px 10px 40px; border-radius: 12px; background: var(--paper); font-size: 13px; color: var(--muted); counter-increment: step; }

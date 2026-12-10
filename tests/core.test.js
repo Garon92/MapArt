@@ -4,6 +4,8 @@ import { BASE_COLORS, COLORS, PALETTE_MODES, RGBA32, colorOfByte, isValidByte, s
 import { quantize, nearestByte, gradientStops, oklab, adjust, applyTextMask, splitTiles, bytesToRgba, colorCounts, topColorShare, MAP, DITHERS, KERNELS, ORDERED } from '../js/convert.js';
 import { crc32, toBase64, fromBase64, buildFile, parseFile, joinTiles } from '../js/format.js';
 import { STICKERS, STICKER_DEFS, STICKER_SIZE } from '../js/stickers.js';
+import { gunzipSync } from 'node:zlib';
+import { mapNbt, mapDat, gzipStored, zipStored, giveCommand, snbtString, CHAT_LIMIT, DATA_VERSION, CENTER } from '../js/mapdat.js';
 
 test('paleta má 61 barev × 4 odstíny a odpovídá hře', () => {
   assert.equal(BASE_COLORS.length, 61);
@@ -586,4 +588,51 @@ test('vlastní přechod: krajní barvy, mezi nimi jiné barvy palety a jas jedn�
   // vzdálené barvy dostanou mezistupně, blízké ne
   assert.ok(gradientStops('all', 8 * 4 + 2, 29 * 4 + 2).length >= 4);
   assert.equal(gradientStops('all', 20 * 4 + 2, 20 * 4 + 1).length, 2);
+});
+
+test('mapa do vlastního světa: soubor .dat, ZIP a příkaz /give', () => {
+  const colors = Uint8Array.from({ length: MAP * MAP }, (_, i) => (i % 7 ? 4 + (i % 240) : 0));
+  const nbt = mapNbt(colors);
+  // gzip bez komprese přečte i zlib a vrátí přesně NBT
+  assert.deepEqual(new Uint8Array(gunzipSync(mapDat(colors))), nbt);
+  assert.deepEqual(new Uint8Array(gunzipSync(gzipStored(new Uint8Array(0)))), new Uint8Array(0));
+  const big = Uint8Array.from({ length: 140000 }, (_, i) => i * 13);
+  assert.deepEqual(new Uint8Array(gunzipSync(gzipStored(big))), big);
+  // NBT: kořen, DataVersion, data { …, locked 1, colors }
+  const dv = new DataView(nbt.buffer);
+  assert.equal(nbt[0], 10);
+  assert.equal(dv.getInt32(3 + 1 + 2 + 'DataVersion'.length), DATA_VERSION);
+  const text = new TextDecoder('latin1').decode(nbt);
+  for (const key of ['dimension', 'minecraft:overworld', 'xCenter', 'zCenter', 'scale', 'trackingPosition', 'unlimitedTracking', 'locked', 'colors']) assert.ok(text.includes(key), key);
+  const at = text.indexOf('locked') + 'locked'.length;
+  assert.equal(nbt[at], 1);
+  const c = text.indexOf('colors') + 'colors'.length;
+  assert.equal(dv.getInt32(c), MAP * MAP);
+  assert.deepEqual(nbt.subarray(c + 4, c + 4 + MAP * MAP), colors);
+  assert.deepEqual([...nbt.subarray(-2)], [0, 0]);
+  assert.equal(dv.getInt32(text.indexOf('xCenter') + 7), CENTER);
+  assert.throws(() => mapNbt(new Uint8Array(10)));
+  // ZIP: dva soubory, správné hlavičky a konec adresáře
+  const zip = zipStored([{ name: '100000.dat', data: mapDat(colors) }, { name: 'navod.txt', data: new TextEncoder().encode('Ahoj') }], new Date(2026, 11, 10, 12, 30));
+  const zv = new DataView(zip.buffer);
+  assert.equal(zv.getUint32(0, true), 0x04034b50);
+  const end = zip.length - 22;
+  assert.equal(zv.getUint32(end, true), 0x06054b50);
+  assert.equal(zv.getUint16(end + 10, true), 2);
+  const cd = zv.getUint32(end + 16, true);
+  assert.equal(zv.getUint32(cd, true), 0x02014b50);
+  assert.equal(new TextDecoder().decode(zip.subarray(30, 40)), '100000.dat');
+  // příkaz: název, popisek, díl; uvozovky a zpětné lomítko escapované, § pryč
+  assert.equal(snbtString('a"b\\c§d'), '"a\\"b\\\\cd"');
+  const g = giveCommand(100003, { name: 'Vánoce', color: 'gold', lore: ['Pro: babi'], parts: ['Díl 4/4 · řádek 2, sloupec 2', 'Díl 4/4'] });
+  assert.equal(g.cut, false);
+  assert.equal(g.command, '/give @s filled_map[map_id=100003,custom_name={text:"Vánoce",color:gold,italic:false},lore=[{text:"Pro: babi",color:gray,italic:false},{text:"Díl 4/4 · řádek 2, sloupec 2",color:dark_gray,italic:false}]]');
+  assert.equal(giveCommand(5).command, '/give @s filled_map[map_id=5]');
+  // dlouhý popisek: nejdřív kratší díl, pak ubývá popisek odspodu, název zůstane
+  const long = giveCommand(100000, { name: 'Název', lore: ['A'.repeat(60), 'B'.repeat(60), 'C'.repeat(60)], parts: ['Díl 1/2 · řádek 1, sloupec 1', 'Díl 1/2'] });
+  assert.ok(long.cut && long.command.length <= CHAT_LIMIT);
+  assert.ok(long.command.includes('A'.repeat(60)) && !long.command.includes('C'.repeat(60)) && long.command.includes('"Díl 1/2"') && long.command.includes('Název'));
+  const huge = giveCommand(100000, { name: 'Ž'.repeat(300) });
+  assert.equal(huge.command, '/give @s filled_map[map_id=100000]');
+  assert.ok(huge.cut);
 });

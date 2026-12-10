@@ -11,6 +11,7 @@ const CORE = [
   'js/app.js',
   'js/convert.js',
   'js/format.js',
+  'js/mapdat.js',
   'js/paint.js',
   'js/palette.js',
   'js/pixelfont.js',

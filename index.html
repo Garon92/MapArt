@@ -87,6 +87,7 @@
   <link rel="modulepreload" href="js/palette.js">
   <link rel="modulepreload" href="js/convert.js">
   <link rel="modulepreload" href="js/format.js">
+  <link rel="modulepreload" href="js/mapdat.js">
   <link rel="modulepreload" href="js/pixelfont.js">
   <link rel="modulepreload" href="js/paint.js">
   <link rel="modulepreload" href="js/stickers.js">
@@ -359,6 +360,10 @@
           <span>Podobná mapa pro někoho dalšího?</span>
           <button class="btn small" type="button" id="copy-project" title="Tahle mapa zůstane, jak je, a dál upravuješ její kopii, třeba s jiným jménem">Udělat kopii</button>
         </div>
+        <div class="copy-row">
+          <span>Do vlastního světa v Javě?</span>
+          <button class="btn small" type="button" id="dat-open" title="Soubory map a příkazy pro hru jednoho hráče v Minecraftu Java 26.1 a novějším">Soubory map…</button>
+        </div>
       </details>
 
       <details id="colors-section">
@@ -450,6 +455,25 @@
     </form>
   </dialog>
 
+  <dialog class="dialog" id="dat-dialog" aria-labelledby="dat-title" aria-describedby="dat-intro">
+    <div class="dialog-head">
+      <strong id="dat-title">Mapy do vlastního světa</strong>
+      <button class="icon-btn" type="button" data-close aria-label="Zavřít">✕</button>
+    </div>
+    <div class="dialog-body">
+      <p class="hint" id="dat-intro">Pro hru jednoho hráče v Minecraftu Java 26.1 a novějším. Na server tohle nepotřebuješ, tam mapy dá správce ze souboru <code>.mapart.json</code>. Bedrock (telefon, tablet, konzole) soubory map neumí.</p>
+      <ol class="dat-steps">
+        <li><button class="btn primary" type="button" id="dat-download">Stáhnout soubory map (ZIP)</button></li>
+        <li>Svět zavři. U něj v Minecraftu klikni na <em>Upravit</em> → <em>Otevřít složku světa</em> (anglicky Edit → Open World Folder).</li>
+        <li>Ve složce světa otevři <em>data</em> → <em>minecraft</em> → <em>maps</em> (když tam složka maps není, vytvoř ji) a zkopíruj do ní <span id="dat-files">soubory .dat</span> ze staženého ZIPu.</li>
+        <li>Otevři svět a napiš do chatu (klávesa T) <span id="dat-each">příkaz pro každou mapu</span>. Příkazy jdou jen se zapnutými cheaty, jinak dej Esc → <em>Otevřít v síti LAN</em> → <em>Povolit cheaty</em>.
+          <ul class="dat-commands" id="dat-commands"></ul>
+        </li>
+      </ol>
+      <p class="hint" id="dat-note"></p>
+    </div>
+  </dialog>
+
   <dialog class="dialog help" id="help-dialog" aria-labelledby="help-title">
     <div class="dialog-head">
       <strong id="help-title">Nápověda</strong>
@@ -511,6 +535,7 @@
         <li>Rozdělané mapy se samy ukládají v prohlížeči, najdeš je na úvodní stránce (tlačítko <em>Nový</em>). Prohlížeč je ale může smazat, třeba při mazání historie, takže mapu, na které ti záleží, si stáhni.</li>
         <li>MapArt funguje i bez internetu: když ho jednou otevřeš, příště se načte i offline, i s rozdělanými mapami a stažením souboru. Na telefonu si ho dej na plochu přes menu prohlížeče (<em>Přidat na plochu</em>).</li>
         <li>Stejnou mapu pro babičku i pro dědu? Po stažení první klikni v části Stáhnout na <em>Udělat kopii</em> a v kopii změň jen jméno nebo nápis. Kopii jde udělat i z rozdělané mapy na úvodní stránce.</li>
+        <li class="mouse-only">Mapy jdou i do vlastního světa v Javě (hra jednoho hráče): v části Stáhnout klikni na <em>Soubory map…</em>, dostaneš soubory map, návod a příkazy pro chat.</li>
         <li>Mapy pověs do rámečků podle popisku, u každé je řádek a sloupec. V tmavém místě mapy ztmavnou, zářící rámeček je ukáže vždy naplno.</li>
         <li>V pohledu <em>Na zdi</em> jde vybrat zeď (kamenné cihly, cihly, prkna, křemen), ať vidíš, jak mapy sednou na tu tvoji. Obrázek <em>Na zdi</em> v části Stáhnout ji ukáže i těm, komu ho pošleš.</li>
       </ul>
