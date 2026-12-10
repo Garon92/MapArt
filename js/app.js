@@ -5368,9 +5368,10 @@ function guideGo(t) {
 }
 
 $('#guide-open').addEventListener('click', openGuide);
-$('#guide-prev').addEventListener('click', () => guideGo(guide.cur - 1));
-$('#guide-next').addEventListener('click', () => guideGo(guide.cur + 1));
+$('#guide-prev').addEventListener('click', () => guide && guideGo(guide.cur - 1));
+$('#guide-next').addEventListener('click', () => guide && guideGo(guide.cur + 1));
 $('#guide-done').addEventListener('click', () => {
+  if (!guide) return;
   const g = guide, t = g.cur;
   if (guideStatus(t) === 'done') delete g.done[t];
   else g.done[t] = g.hash[t];
@@ -6527,7 +6528,7 @@ function startTemplate(tpl) {
   if (tpl.figure) {
     toast(`Šablona ${tpl.name}: doprostřed přidej postavičku hledaného hráče (jméno se napíše samo), nebo fotku v části Obrázek.`, { action: { label: 'Postavička hráče', run: openSkin } });
   } else toast(TOUCH
-    ? `Šablona ${tpl.name}: vybraný nápis přepíšeš tlačítkem Přepsat pod ním, obrázek přidáš v části Obrázek.`
+    ? `Šablona ${tpl.name}: vybraný nápis přepíšeš tlačítkem Přepsat u něj, obrázek přidáš v části Obrázek.`
     : `Šablona ${tpl.name}: texty přepíšeš v části Nápisy, obrázek přidáš v části Obrázek.`, undoAction(prev));
   if (selected >= 0 && matchMedia('(min-width: 901px)').matches) {
     // jméno (v obchodu zboží) je to první, co se v šabloně mění
