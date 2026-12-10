@@ -70,6 +70,17 @@ const BRUSH_KEY = 'mapart-brush';
 try { const b = JSON.parse(localStorage.getItem(BRUSH_KEY) || 'null'); if (b) { brush = Math.min(16, Math.max(1, b.size | 0)); gridSnap = Boolean(b.grid); } } catch { /* soukromé okno */ }
 const saveBrush = () => { try { localStorage.setItem(BRUSH_KEY, JSON.stringify({ size: brush, grid: gridSnap })); } catch { /* jen se nezapamatuje */ } };
 let paintColor = BLACK; // -1 = průhledná
+// Rychlé barvy vedle tlačítka Barva: naposledy použité (nejnovější první), doplněné základními.
+// Bez otevírání palety se tak jedním klepnutím přepíná třeba mezi obrysem a výplní.
+const QUICK_KEY = 'mapart-quick-colors';
+const QUICK_N = 6;
+// bílá (sníh), červená (oheň), žlutá, limetková, modrá (voda), hnědá, černá, oranžová, růžová, fialová
+const QUICK_BASE = [34, 18, 74, 78, 50, 106, BLACK, 62, 82, 98];
+let recentColors = [];
+try {
+  const saved = JSON.parse(localStorage.getItem(QUICK_KEY) || '[]');
+  if (Array.isArray(saved)) recentColors = saved.filter((b) => b === -1 || (Number.isInteger(b) && b >= 4 && b < 256)).slice(0, QUICK_N + 1);
+} catch { /* soukromé okno */ }
 let result = null;   // { W, H, bytes, rgba, orig, boxes, counts }
 let view = 'result';
 let autoView = true;
@@ -1506,7 +1517,7 @@ function endStroke() {
 
 function pickFrom(q) {
   const b = result.bytes[q.y * result.W + q.x];
-  paintColor = b >= 4 ? b : -1;
+  setPaintColor(b >= 4 ? b : -1);
   setTool(lastPaintTool);
   const c = colorOfByte(b);
   updateInfo(`Barva tužky: ${c ? `${c.name}, ${SHADE_NAMES[c.shade]}` : 'průhledná'}`);
@@ -1749,6 +1760,7 @@ function updatePaintUi() {
   $('#paint-color').hidden = tool === 'eraser';
   $('#paint-swatch').style.background = paintColor < 0 ? '' : rgbCss(inMode(paintColor));
   $('#paint-swatch').classList.toggle('none', paintColor < 0);
+  renderQuickColors();
   $('#brush-out').textContent = String(brush);
   $('#paint-clear').hidden = !paintCount;
   viewCanvas.dataset.tool = tool;
@@ -1795,10 +1807,64 @@ function toggleGrid() {
 $('#brush-grid').addEventListener('click', toggleGrid);
 $('#paint-color').addEventListener('click', () => {
   pickColor('Barva tužky a výplně', paintColor, (b) => {
-    paintColor = b;
+    setPaintColor(b);
     if (tool === 'picker' || tool === 'move') setTool(lastPaintTool);
     updatePaintUi();
   }, { transparent: true });
+});
+
+/** Nová barva tužky; ta dosavadní jde do rychlých barev, ať se k ní jde jedním klepnutím vrátit. */
+function setPaintColor(b) {
+  if (b === paintColor) return;
+  recentColors = [...new Set([b, paintColor, ...recentColors])].slice(0, QUICK_N + 1);
+  paintColor = b;
+  try { localStorage.setItem(QUICK_KEY, JSON.stringify(recentColors)); } catch { /* jen se nezapamatuje */ }
+}
+
+/** Rychlé barvy bez té právě vybrané; barvy, které v paletě vyjdou stejně, jen jednou. */
+function quickColors() {
+  const key = (b) => (b < 0 ? -1 : inMode(b));
+  const seen = new Set([key(paintColor)]);
+  const out = [];
+  for (const b of [...recentColors, ...QUICK_BASE]) {
+    if (seen.has(key(b))) continue;
+    seen.add(key(b));
+    out.push(b);
+    if (out.length === QUICK_N) break;
+  }
+  return out;
+}
+
+function colorLabel(b) {
+  const c = b < 0 ? null : colorOfByte(inMode(b));
+  return c ? `${c.name}, ${SHADE_NAMES[c.shade]}` : 'průhledná';
+}
+
+function renderQuickColors() {
+  const row = $('#quick-colors');
+  row.hidden = tool === 'eraser';
+  if (row.hidden) return;
+  const had = row.contains(document.activeElement);
+  row.replaceChildren(...quickColors().map((b) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = b < 0 ? 'quick-color none' : 'quick-color';
+    if (b >= 0) btn.style.background = rgbCss(inMode(b));
+    btn.dataset.color = String(b);
+    btn.title = `Barva tužky: ${colorLabel(b)}`;
+    btn.setAttribute('aria-label', btn.title);
+    return btn;
+  }));
+  if (had) row.firstElementChild?.focus(); // klávesnicí: Enter znovu vrátí předchozí barvu
+}
+
+$('#quick-colors').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-color]');
+  if (!btn) return;
+  setPaintColor(Number(btn.dataset.color));
+  if (tool === 'picker' || tool === 'move') setTool(lastPaintTool);
+  updatePaintUi();
+  updateInfo(`Barva tužky: ${colorLabel(paintColor)}`);
 });
 $('#paint-clear').addEventListener('click', () => {
   decodePaint([]);

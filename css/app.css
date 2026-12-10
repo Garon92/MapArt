@@ -150,7 +150,13 @@ button { cursor: pointer; }
 }
 .tool-seg button { display: inline-flex; align-items: center; gap: 6px; }
 .tool-seg svg { flex: none; }
-.paint-opts { display: flex; align-items: center; gap: 6px; }
+.paint-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.quick-colors { display: inline-flex; gap: 4px; }
+.quick-color { width: 26px; height: 26px; padding: 0; border: 1px solid rgb(0 0 0 / .3); border-radius: 7px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); }
+.quick-color:hover { transform: translateY(-1px); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22), 0 2px 5px rgb(0 0 0 / .2); }
+.quick-color.none { background: repeating-linear-gradient(45deg, var(--check-a) 0 4px, var(--check-b) 4px 8px); }
+:root[data-theme='dark'] .quick-color { border-color: rgb(255 255 255 / .3); }
+@media (pointer: coarse) { .quick-color { width: 32px; height: 32px; } }
 #paint-clear { margin-left: auto; }
 .zoom-label { min-width: 72px; height: 32px; padding: 0 6px; border: 0; border-radius: 8px; background: transparent; text-align: center; font-variant-numeric: tabular-nums; font-size: 14px; color: var(--muted); }
 .zoom-label:hover { background: var(--hover); }
