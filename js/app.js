@@ -4022,9 +4022,11 @@ const TEMPLATES = [
 
 const templateState = (tpl) => sanitize({ ...defaults(), ...tpl.make() });
 
+let templatesDrawn = false;
 function renderTemplates() {
-  const box = $('#templates');
-  if (box.childElementCount) return;
+  if (templatesDrawn) return;
+  templatesDrawn = true;
+  const tiles = [];
   for (const tpl of TEMPLATES) {
     const st = templateState(tpl);
     const { W, H, bytes } = computeBase(st, null);
@@ -4039,8 +4041,9 @@ function renderTemplates() {
     label.textContent = tpl.name;
     b.append(c, label);
     b.addEventListener('click', () => startTemplate(tpl));
-    box.append(b);
+    tiles.push(b);
   }
+  $('#templates').replaceChildren(...tiles); // místo prázdných dlaždic z index.html
 }
 
 function startTemplate(tpl) {

@@ -457,3 +457,21 @@ test('stránka přednačítá všechny moduly, které app.js potřebuje', async 
   assert.ok(needed.size > 5);
   assert.deepEqual([...preloaded].sort(), [...needed].sort());
 });
+
+test('dlaždice šablon v index.html odpovídají šablonám v app.js (jinak by se úvodní stránka po načtení posunula)', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const root = new URL('../', import.meta.url);
+  const html = await readFile(new URL('index.html', root), 'utf8');
+  const app = await readFile(new URL('js/app.js', root), 'utf8');
+  const tiles = [...html.matchAll(/<button class="template( wide)?" type="button" data-template="([\w-]+)" disabled><span class="template-ph"><\/span><span>([^<]+)<\/span><\/button>/g)]
+    .map((m) => [m[2], m[3], Boolean(m[1])]);
+  const list = app.slice(app.indexOf('const TEMPLATES = ['), app.indexOf('const templateState'));
+  const parts = list.split(/\n    id: /).slice(1); // každá šablona začíná řádkem s id
+  const tpls = parts.map((part) => {
+    const [, id, name] = part.match(/^'([\w-]+)', name: '([^']+)'/);
+    const cols = Number(part.match(/columns: (\d+)/)?.[1] ?? 1), rows = Number(part.match(/rows: (\d+)/)?.[1] ?? 1);
+    return [id, name, cols > rows];
+  });
+  assert.ok(tpls.length >= 6);
+  assert.deepEqual(tiles, tpls);
+});

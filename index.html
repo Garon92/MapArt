@@ -122,7 +122,17 @@
             <p class="hint recent-safari" id="recent-safari" hidden>Tenhle prohlížeč uložené mapy smaže, když MapArt asi týden neotevřeš. Mapu, o kterou nechceš přijít, si proto stáhni jako soubor (Stáhnout), ten jde kdykoli zase otevřít.</p>
           </section>
           <h2 class="templates-title">Nebo začni šablonou</h2>
-          <div class="templates" id="templates"></div>
+          <!-- dlaždice jsou tu hned, obrázky do nich nakreslí app.js: na pomalém internetu se tak stránka po načtení neposune; hlídá test -->
+          <div class="templates" id="templates">
+            <button class="template" type="button" data-template="birthday" disabled><span class="template-ph"></span><span>Přání</span></button>
+            <button class="template" type="button" data-template="xmas" disabled><span class="template-ph"></span><span>Vánoce</span></button>
+            <button class="template" type="button" data-template="pf" disabled><span class="template-ph"></span><span>PF</span></button>
+            <button class="template" type="button" data-template="diploma" disabled><span class="template-ph"></span><span>Diplom</span></button>
+            <button class="template wide" type="button" data-template="name" disabled><span class="template-ph"></span><span>Jmenovka</span></button>
+            <button class="template" type="button" data-template="shop" disabled><span class="template-ph"></span><span>Obchod</span></button>
+            <button class="template" type="button" data-template="warning" disabled><span class="template-ph"></span><span>Pozor</span></button>
+            <button class="template" type="button" data-template="blank" disabled><span class="template-ph"></span><span>Jen nápis</span></button>
+          </div>
           <ol class="steps">
             <li><strong>Obrázek nebo šablona.</strong> Fotka, kresba, nebo přání s nápisem.</li>
             <li><strong>Doladění.</strong> Výřez, barvy, nápisy a ruční úpravy bodů.</li>

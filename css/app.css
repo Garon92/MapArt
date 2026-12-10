@@ -107,7 +107,10 @@ button { cursor: pointer; }
 .templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); grid-auto-flow: dense; gap: 10px; }
 .template.wide { grid-column: span 2; }
 .template { display: grid; justify-items: center; gap: 6px; padding: 8px 8px 7px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-weight: 650; font-size: 13px; transition: border-color .15s, transform .15s; }
-.template:hover { border-color: var(--accent); transform: translateY(-2px); }
+.template:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-2px); }
+.template-ph { display: block; height: 80px; aspect-ratio: 1; border-radius: 3px; background: var(--line); } /* než app.js nakreslí obrázek */
+.template.wide .template-ph { aspect-ratio: 2; }
+.template:disabled { cursor: progress; }
 .template canvas { height: 80px; width: auto; max-width: 100%; object-fit: contain; image-rendering: pixelated; border-radius: 3px; box-shadow: 0 1px 3px rgb(0 0 0 / .2); } /* stejná výška, ať popisky sedí v řadě */
 .recent-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); gap: 10px; text-align: left; }
 .recent-item { position: relative; }
