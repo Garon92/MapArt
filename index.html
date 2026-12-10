@@ -301,7 +301,8 @@
         <label class="field">Popisek pod názvem (každý řádek zvlášť)
           <textarea id="item-lore" rows="3" maxlength="200" placeholder="Pro: jméno hráče"></textarea></label>
         <label class="field">Pro hráče (jméno ve hře)
-          <input type="text" id="player" maxlength="24" placeholder="nepovinné" autocomplete="off" spellcheck="false"></label>
+          <input type="text" id="player" maxlength="24" placeholder="nepovinné" autocomplete="off" spellcheck="false" aria-describedby="player-warn"></label>
+        <p class="hint warn text-warn" id="player-warn" hidden></p>
         <div class="tooltip-preview" id="tooltip-preview" aria-label="Jak bude vypadat popisek ve hře"></div>
         <p class="hint">Popisek nejde v survivalu přidat ani změnit, takže mapu nikdo nepadělá. Více map dostane do popisku i to, kam patří.</p>
       </details>
@@ -347,7 +348,7 @@
   <input type="file" id="file-image" accept="image/*" hidden>
   <input type="file" id="file-project" accept=".json,.mapart.json,application/json" hidden>
 
-  <dialog class="picker" id="picker">
+  <dialog class="picker" id="picker" aria-labelledby="picker-title">
     <form method="dialog" class="picker-head">
       <strong id="picker-title">Vyber barvu</strong>
       <button class="icon-btn" value="cancel" aria-label="Zavřít">✕</button>
@@ -478,6 +479,7 @@
         <tbody>
           <tr><th colspan="2" scope="colgroup">Úpravy v náhledu</th></tr>
           <tr><td><kbd>V</kbd> <kbd>B</kbd> <kbd>E</kbd> <kbd>G</kbd> <kbd>I</kbd></td><td>Posun, tužka, guma, výplň, kapátko</td></tr>
+          <tr><td><kbd>F</kbd></td><td>Najít barvu kliknutím do obrázku (Použité barvy)</td></tr>
           <tr><td><kbd>Shift</kbd> + klik</td><td>Rovná čára tužkou nebo gumou od posledního bodu</td></tr>
           <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Menší a větší štětec</td></tr>
           <tr><td>Šipky, se <kbd>Shift</kbd> o 8</td><td>Posun vybraného nápisu nebo obrázku o bod (klikni nejdřív do náhledu), při porovnání posun dělicí čáry</td></tr>

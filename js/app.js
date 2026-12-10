@@ -24,6 +24,8 @@ const PAPER = 10;   // písek, světlý odstín
 const SAVED_SOURCE_LIMIT = 6e6;
 // prst místo myši (telefon, tablet)
 const TOUCH = matchMedia('(pointer: coarse)').matches;
+/** Plynulé posouvání, jen když si člověk nepřeje omezit pohyb na obrazovce. */
+const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
 function defaults() {
   return {
@@ -1011,7 +1013,7 @@ peek.addEventListener('pointerup', dropPeek);
 peek.addEventListener('pointercancel', dropPeek);
 peek.addEventListener('click', () => {
   if (performance.now() - peekDropped < 500) return;
-  wrap.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  wrap.scrollIntoView({ behavior: smooth(), block: 'start' });
 });
 
 function queuePeek() {
@@ -1894,6 +1896,11 @@ document.addEventListener('keydown', (e) => {
     spaceHeld = true;
     viewCanvas.classList.add('pan');
   } else if (e.key === 'Escape' && finding) setFinding(false);
+  else if (key === 'f') {
+    if (listMode !== 'colors') { listMode = 'colors'; updateColorList(); }
+    if (!$('#colors-section').open) $('#colors-section').open = true;
+    setFinding(!finding);
+  }
   else if (views[e.key]) setView(views[e.key]);
   else if (tools[key]) setTool(tools[key]);
   else if (e.key === '[' || e.key === ']') {
@@ -2049,6 +2056,7 @@ function syncPanel() {
   $('#item-color').value = state.item.nameColor;
   $('#item-lore').value = state.item.lore;
   $('#player').value = state.player;
+  updatePlayerWarn();
   updateSizeHint();
   renderTextCards();
   renderTooltip();
@@ -2766,7 +2774,23 @@ function renderTooltip() {
 $('#item-name').addEventListener('input', (e) => { state.item.name = e.target.value; renderTooltip(); changed(); });
 $('#item-color').addEventListener('change', (e) => { state.item.nameColor = e.target.value; renderTooltip(); changed(); });
 $('#item-lore').addEventListener('input', (e) => { state.item.lore = e.target.value; renderTooltip(); changed(); });
-$('#player').addEventListener('input', (e) => { state.player = e.target.value.trim(); changed(); });
+$('#player').addEventListener('input', (e) => { state.player = e.target.value.trim(); changed(); updatePlayerWarn(); });
+
+/** Jméno, které ve hře být nemůže: správce by mapy nedal nikomu. Jen upozornění, opravit jde i později. */
+function playerWarn(name) {
+  if (!name) return '';
+  if (/[^\x20-\x7e]/.test(name)) return 'Jméno ve hře nemá háčky ani čárky. Zkontroluj ho, třeba Tomas místo Tomáš.';
+  if (/\s/.test(name)) return 'Jméno ve hře nemá mezery. Hráč z Bedrocku je má na serveru nahrazené podtržítkem (Tom_123).';
+  const bare = name.replace(/^\./, ''); // hráči z Bedrocku mívají na serveru tečku na začátku
+  if (/[^A-Za-z0-9_]/.test(bare)) return 'Jméno ve hře má jen písmena bez háčků, číslice a podtržítko.';
+  if (bare.length < 3 || bare.length > 16) return 'Jméno ve hře má 3 až 16 znaků.';
+  return '';
+}
+function updatePlayerWarn() {
+  const msg = playerWarn(state.player);
+  $('#player-warn').textContent = msg;
+  $('#player-warn').hidden = !msg;
+}
 
 // ---------- použité barvy ----------
 const fmtN = (n) => n.toLocaleString('cs-CZ');
@@ -3026,7 +3050,7 @@ function setFinding(on) {
   toast(findHint());
   // na telefonu je náhled daleko nad seznamem
   const r = viewCanvas.getBoundingClientRect();
-  if (r.bottom < 60 || r.top > innerHeight - 60) wrap.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  if (r.bottom < 60 || r.top > innerHeight - 60) wrap.scrollIntoView({ block: 'center', behavior: smooth() });
 }
 
 /** Barva bodu q: otevře ji v seznamu (zvýrazněnou, s nabídkou vyřadit nebo nahradit). */
@@ -3044,7 +3068,7 @@ function findColorAt(q) {
   setHighlight(b);
   updateColorList();
   // seznam má vlastní posuvník; na telefonu se stránka posune k seznamu
-  $(`#color-list [data-byte="${b}"]`)?.scrollIntoView({ block: TOUCH ? 'center' : 'nearest', behavior: 'smooth' });
+  $(`#color-list [data-byte="${b}"]`)?.scrollIntoView({ block: TOUCH ? 'center' : 'nearest', behavior: smooth() });
 }
 
 $('#color-find').addEventListener('click', () => setFinding(!finding));
@@ -3800,7 +3824,7 @@ function startTemplate(tpl) {
     const area = $(`.text-card[data-i="${selected}"] textarea`);
     area?.focus({ preventScroll: true });
     area?.select();
-    area?.closest('.text-card')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    area?.closest('.text-card')?.scrollIntoView({ block: 'center', behavior: smooth() });
   }
 }
 
