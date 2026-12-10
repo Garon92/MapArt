@@ -536,7 +536,7 @@ function render() {
   }
   if (job) return; // až doběhne, spočítá se nejnovější stav
   const st = structuredClone(state);
-  const prep = prepareBase(st, source, false);
+  const prep = preparedFor(st, source);
   job = { id: ++jobSeq, key: ik, st, prep };
   // doostření a úpravy barev udělá vlákno a upravený obrázek vrátí
   const filters = { sharpen: st.sharpen, brightness: st.brightness, contrast: st.contrast, saturation: st.saturation };
@@ -642,6 +642,18 @@ function prepareBase(st, src, filters = true, rect = null) {
     adjust(rgba, st);
   }
   return { W: w, H: h, rgba, bg, bgRgb };
+}
+
+// Nakreslený obrázek před převodem barev (pro vlákno) se pamatuje: při ladění jasu, kontrastu,
+// sytosti, rozptylu nebo palety se obrázek na plátně nemění a čtení milionu bodů z plátna
+// (u 8 × 8 map) je zbytečně drahé. Kopie je mnohem levnější.
+let prepCache = null;
+function preparedFor(st, src) {
+  const key = JSON.stringify([st.columns, st.rows, st.fit, st.zoom, st.offsetX, st.offsetY, st.rotate, st.flip, st.pixelArt, st.cutout, st.cutoutTol, st.background, st.mode]);
+  if (prepCache?.src === src && prepCache.key === key) return { ...prepCache.prep, rgba: prepCache.prep.rgba.slice() };
+  const prep = prepareBase(st, src, false);
+  prepCache = { src, key, prep: { ...prep, rgba: prep.rgba.slice() } }; // originál odejde do vlákna
+  return prep;
 }
 
 /** Po převodu barev: pozadí a ohraničení. Nápisy kreslí withTexts. */

@@ -457,9 +457,12 @@ export function topColorShare(rgba, top = 24) {
   return sum / n;
 }
 
-/** Kolik bodů má jakou barvu (bez průhledných). */
+/** Kolik bodů má jakou barvu (bez průhledných), od nejnižšího bajtu. */
 export function colorCounts(bytes) {
+  // počítadlo pro každý bajt: na velké mapě (milion bodů) mnohem rychlejší než Map bod po bodu
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < bytes.length; i++) hist[bytes[i]]++;
   const counts = new Map();
-  for (const b of bytes) if (b >= 4) counts.set(b, (counts.get(b) ?? 0) + 1);
+  for (let b = 4; b < 256; b++) if (hist[b]) counts.set(b, hist[b]);
   return counts;
 }
