@@ -1,8 +1,8 @@
 // MapArt: obrázek na mapy do Minecraftu. Všechno běží v prohlížeči, obrázek nikam neodchází.
-import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, RGBA32, colorOfByte } from './palette.js';
+import { BASE_COLORS, PALETTE_MODES, TEXT_COLORS, TEXT_COLOR_NAMES, SHADE_NAMES, RGBA32, colorOfByte, blockChoices, BLOCK_NAMES } from './palette.js';
 import { MAP, DITHERS, quantize, adjust, sharpen, cutBackground, nearestByte, gradientStops, bytesToRgba, paintText, colorCounts, topColorShare, splitTiles } from './convert.js';
 import { FIRST_ID, mapDat, zipStored, giveCommand } from './mapdat.js';
-import { buildPlan, structureNbt, gzip, mapCorner, HELPER, GLASS } from './structure.js';
+import { buildPlan, structureNbt, gzip, mapCorner, needsSupport, solidInstead, HELPER, GLASS } from './structure.js';
 import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
 import { pixelTextMask, missingChars, glyph, SYMBOL_GROUPS, LINE, CAP } from './pixelfont.js';
 import { LAYER, encodeLayer, decodeLayer, line, region, ellipse, rectOutline, constrain } from './paint.js';
@@ -140,6 +140,7 @@ let finding = false;    // „Najít v obrázku“: klepnutí do náhledu otevř
 let findTap = null;     // kde začalo klepnutí při hledání (posunutý prst se nepočítá)
 let listMode = 'colors';
 let blocksMap = -1; // seznam bloků jen pro jednu mapu (index po řádcích), -1 = všechny
+let blocksOpen = -1; // rozbalený řádek v seznamu bloků (id barvy): výběr jiného bloku
 let shownTile = -1; // mapa zvýrazněná v náhledu (seznam bloků jedné mapy je vidět)
 let projectId = projects.newId(); // pod tímhle se mapa ukládá do seznamu rozdělaných
 
@@ -1513,7 +1514,7 @@ function hoverInfo(e) {
   const c = colorOfByte(result.bytes[y * result.W + x]);
   const n = Math.floor(y / MAP) * state.columns + Math.floor(x / MAP) + 1;
   const where = state.columns * state.rows > 1 ? `mapa ${n}, ` : '';
-  const what = c ? `${c.name}, ${SHADE_NAMES[c.shade]} (blok ${c.block})` : 'průhledné';
+  const what = c ? `${c.name}, ${SHADE_NAMES[c.shade]} (blok ${blockOf(c.id)})` : 'průhledné';
   updateInfo(`${where}bod ${x % MAP} × ${y % MAP}: ${what}`);
 }
 
@@ -3891,7 +3892,7 @@ function pickColor(title, current, onPick, { transparent = false, rainbow = fals
       b.setAttribute('aria-label', label);
       if (c.byte === cur) b.classList.add('on');
       // zkouší se myší a šipkami; prstem by se barvy střídaly už při posouvání mřížky
-      const show = (test) => { hover.textContent = `${label} · blok ${c.block}`; if (test) tryOn(c.byte); };
+      const show = (test) => { hover.textContent = `${label} · blok ${blockOf(c.id)}`; if (test) tryOn(c.byte); };
       b.addEventListener('pointerenter', (e) => show(e.pointerType === 'mouse'));
       b.addEventListener('focus', () => show(true));
       b.addEventListener('click', () => choose(c.byte));
@@ -4014,6 +4015,34 @@ function setHighlight(byte) {
   drawView();
 }
 
+// ---------- bloky pro barvy: hráč si může vybrat jiný blok se stejnou barvou na mapě (platí pro všechny mapy) ----------
+const PICK_KEY = 'mapart-bloky';
+const blockPick = (() => {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(PICK_KEY)); } catch { /* soukromé okno */ }
+  const out = new Map();
+  if (v && typeof v === 'object') for (const [id, b] of Object.entries(v)) if (blockChoices(Number(id)).slice(1).includes(b)) out.set(Number(id), b);
+  return out;
+})();
+const blockOf = (id) => blockPick.get(id) ?? blockChoices(id)[0];
+const blockCs = (name) => BLOCK_NAMES[name] ?? name;
+function setBlock(id, name) {
+  if (name === blockChoices(id)[0]) blockPick.delete(id);
+  else blockPick.set(id, name);
+  try { localStorage.setItem(PICK_KEY, JSON.stringify(Object.fromEntries(blockPick))); } catch { /* jen teď */ }
+}
+/** Na co si dát pozor u bloku (soubor stavby to vyřeší sám, při stavbě ručně je to potřeba vědět). */
+function blockNote(name) {
+  const lower = (n) => blockCs(n).toLowerCase();
+  const solid = solidInstead(name);
+  if (name.endsWith('_carpet')) return `Koberec potřebuje pod sebou blok (soubor stavby ho tam dá) a vedle vody ho nahradí ${lower(solid)}, voda by koberec spláchla.`;
+  if (name === 'glow_lichen') return `Lišejník potřebuje pod sebou blok (soubor stavby ho tam dá) a vedle vody ho nahradí ${lower(solid)}, voda by lišejník spláchla.`;
+  if (name === 'cobweb') return `Vedle vody bude místo pavučiny ${lower(solid)}, voda by pavučinu spláchla. Pavučinu dostaneš nůžkami nebo mečem s Něžným dotekem.`;
+  if (needsSupport(name)) return `${blockCs(name)} padá: soubor stavby pod něj dá podpěru, při stavbě ručně pod něj nejdřív něco polož.`;
+  if (name === 'grass_block' || name === 'crimson_nylium' || name === 'warped_nylium' || name === 'podzol' || name === 'mycelium') return 'Vytěžíš ho jen nástrojem s Něžným dotekem.';
+  return '';
+}
+
 const recolorOf = (byte) => state.recolor.find(([from]) => from === byte)?.[1];
 const colorName = (byte) => { const c = colorOfByte(byte); return `${c.name}, ${SHADE_NAMES[c.shade]}`; };
 
@@ -4047,7 +4076,7 @@ function colorRow(byte, n, left = n) {
   what.className = 'what';
   what.textContent = `${colorName(byte)} `;
   const small = document.createElement('small');
-  small.textContent = c.block;
+  small.textContent = blockOf(c.id);
   what.append(small);
   const count = document.createElement('span');
   count.className = 'n';
@@ -4057,7 +4086,7 @@ function colorRow(byte, n, left = n) {
   let fate = off ? 'vyřazená' : to === undefined ? '' : to < 0 ? 'nahrazená průhlednou' : `nahrazená barvou ${colorName(to)}`;
   if (to !== undefined && left) fate += `, ${fmtN(left)} ${plural(left, 'bod zůstal', 'body zůstaly', 'bodů zůstalo')} (pozadí, ohraničení, nápisy nebo ruční úpravy)`;
   const amount = `${fmtN(n)} ${plural(n, 'bod', 'body', 'bodů')}`;
-  b.setAttribute('aria-label', `${colorName(byte)}, blok ${c.block}, ${fate && !n ? fate : fate ? `${amount}, ${fate}` : amount}`);
+  b.setAttribute('aria-label', `${colorName(byte)}, blok ${blockOf(c.id)}, ${fate && !n ? fate : fate ? `${amount}, ${fate}` : amount}`);
   li.append(b);
   if (open) {
     const bar = document.createElement('div');
@@ -4186,17 +4215,20 @@ function shulkersText(n) {
 
 function blockRows() {
   const { items, total, darkest } = blockData();
+  if (blocksOpen >= 0 && !items.some(({ c }) => c.id === blocksOpen)) blocksOpen = -1;
   const rows = items.map(({ c, n }) => {
     const li = document.createElement('li');
-    li.className = 'block-row';
+    const choices = blockChoices(c.id), block = blockOf(c.id), open = blocksOpen === c.id;
+    const row = document.createElement(choices.length > 1 ? 'button' : 'div');
+    row.className = 'block-row';
     const sw = document.createElement('span');
     sw.className = 'swatch';
     sw.style.background = rgbCss(c.byte);
     const what = document.createElement('span');
     what.className = 'what';
-    what.textContent = `${c.block} `;
+    what.textContent = `${block} `;
     const small = document.createElement('small');
-    small.textContent = c.name;
+    small.textContent = blockCs(block);
     what.append(small);
     const count = document.createElement('span');
     count.className = 'n';
@@ -4204,7 +4236,47 @@ function blockRows() {
     const st = document.createElement('small');
     st.textContent = stacks(n);
     count.append(st);
-    li.append(sw, what, count);
+    row.append(sw, what, count);
+    if (choices.length > 1) {
+      row.type = 'button';
+      row.dataset.blockId = String(c.id);
+      row.setAttribute('aria-expanded', String(open));
+      row.title = open ? 'Zavřít' : `Vybrat jiný blok se stejnou barvou (${choices.length - 1} ${plural(choices.length - 1, 'další', 'další', 'dalších')})`;
+      row.setAttribute('aria-label', `${block}, ${blockCs(block)}, ${fmtN(n)} ${plural(n, 'blok', 'bloky', 'bloků')}. Jde vybrat jiný blok se stejnou barvou.`);
+      const more = document.createElement('span');
+      more.className = 'more';
+      more.setAttribute('aria-hidden', 'true');
+      more.textContent = '⇄';
+      row.append(more);
+    }
+    li.append(row);
+    if (open) {
+      const bar = document.createElement('div');
+      bar.className = 'row-actions block-choices';
+      bar.setAttribute('role', 'group');
+      bar.setAttribute('aria-label', `Blok pro barvu ${c.name}`);
+      for (const name of choices) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'block-choice';
+        b.dataset.blockPick = name;
+        b.setAttribute('aria-pressed', String(name === block));
+        const t = document.createElement('span');
+        t.textContent = blockCs(name);
+        const id = document.createElement('small');
+        id.textContent = name;
+        b.append(t, id);
+        bar.append(b);
+      }
+      const note = blockNote(block);
+      if (note) {
+        const p = document.createElement('p');
+        p.className = 'hint';
+        p.textContent = note;
+        bar.append(p);
+      }
+      li.append(bar);
+    }
     return li;
   });
   const cols = result.W / MAP, maps = cols * (result.H / MAP), one = blocksMap >= 0;
@@ -4213,6 +4285,7 @@ function blockRows() {
   if (darkest) hint += ` ${fmtN(darkest)} ${plural(darkest, 'bod má', 'body mají', 'bodů má')} nejtmavší odstín, ten postavit nejde: přepni paletu na Tři odstíny.`;
   else if (state.mode !== 'flat') hint += ' Odstín dělá výška: blok výš než soused na severu je světlejší, níž tmavší.';
   if (maps > 1 && !one) hint += ` Seznam je za všech ${maps} map dohromady, jednu mapu vybereš nahoře.`;
+  if (items.some(({ c }) => blockChoices(c.id).length > 1)) hint += ` Bloky se značkou ⇄ jdou vyměnit za jiné se stejnou barvou, ${TOUCH ? 'klepni' : 'klikni'} na ně.`;
   return { rows, hint };
 }
 
@@ -4227,7 +4300,7 @@ function blocksText() {
   };
   const what = one ? `, mapa ${blocksMap + 1} ${zNum(maps)} ${maps}${mapWhere(blocksMap, cols, rows)}` : ` (${cols} × ${rows} ${plural(maps, 'mapa', 'mapy', 'map')})`;
   const lines = [`Bloky na stavbu: ${projectTitle()}${what}`, ''];
-  for (const { c, n } of items) lines.push(`${c.block} (${c.name}): ${amount(n)}`);
+  for (const { c, n } of items) lines.push(`${blockOf(c.id)} (${blockCs(blockOf(c.id))}): ${amount(n)}`);
   lines.push('', `Celkem ${amount(total)}.`);
   lines.push(one && blocksMap >= cols ? northNote(true, cols) : `Navíc ${fmtN(MAP * (one ? 1 : cols))} libovolných bloků na řadu nad horním okrajem (na severu), podle ní hra počítá odstín první řady.`);
   if (darkest) lines.push(`Pozor: ${fmtN(darkest)} ${plural(darkest, 'bod má', 'body mají', 'bodů má')} nejtmavší odstín, ten postavit nejde (paleta Tři odstíny to spraví).`);
@@ -4270,9 +4343,16 @@ function updateColorList() {
   $('#blocks-tools').hidden = listMode !== 'blocks';
   const list = $('#color-list');
   if (listMode === 'blocks') {
+    const active = list.contains(document.activeElement) ? document.activeElement : null;
+    const focusedId = active?.closest('li')?.querySelector('[data-block-id]')?.dataset.blockId ?? null;
+    const focusedPick = active?.dataset.blockPick ?? null;
     const { rows, hint } = blockRows();
     $('#colors-hint').textContent = hint;
     list.replaceChildren(...rows);
+    if (focusedId) {
+      const li = $(`[data-block-id="${focusedId}"]`, list)?.closest('li');
+      if (li) ((focusedPick && $(`[data-block-pick="${focusedPick}"]`, li)) || $('[data-block-id]', li)).focus();
+    }
     return;
   }
   $('#colors-hint').textContent = `${TOUCH ? 'Klepni na barvu: ukáže se, kde v obrázku je, a půjde ji' : 'Najetím ukážeš, kde barva v obrázku je. Po kliknutí ji jde'} vyřadit (obrázek si najde nejbližší jinou), nebo nahradit barvou, kterou vybereš. Nápisy, pozadí, ohraničení a ruční úpravy zůstanou, jak jsou.`;
@@ -4317,6 +4397,19 @@ $$('[data-list]').forEach((b) => b.addEventListener('click', () => {
   updateColorList();
 }));
 $('#color-list').addEventListener('click', (e) => {
+  const pick = e.target.closest('[data-block-pick]');
+  if (pick) {
+    setBlock(blocksOpen, pick.dataset.blockPick);
+    updateColorList();
+    return;
+  }
+  const blockRow = e.target.closest('[data-block-id]');
+  if (blockRow) {
+    const id = Number(blockRow.dataset.blockId);
+    blocksOpen = blocksOpen === id ? -1 : id;
+    updateColorList();
+    return;
+  }
   const act = e.target.closest('[data-color-act]')?.dataset.colorAct;
   if (act) { colorAction(act, listOpen); return; }
   const row = e.target.closest('[data-byte]');
@@ -4608,7 +4701,7 @@ async function openBuild() {
   const darkest = result.bytes.some((b) => b >= 4 && (b & 3) === 3);
   $('#build-mode').hidden = !darkest;
   $('#build-ready').hidden = darkest;
-  buildNow = darkest ? null : buildPlan(result.bytes, result.W, result.H);
+  buildNow = darkest ? null : buildPlan(result.bytes, result.W, result.H, blockOf);
   if (buildNow) fillBuild();
   $('#build-dialog').showModal();
   (darkest ? $('#build-mode button') : $('#build-download')).focus();
@@ -4618,10 +4711,10 @@ function fillBuild() {
   const { size, blocks, counts, notes } = buildNow;
   $('#build-info').textContent = `Stavba má ${size[0]} × ${size[1]} × ${size[2]} bloků (šířka × výška × délka), celkem ${fmtN(blocks.length)} bloků.`;
   const lines = [];
-  const props = [counts.sand && 'pískem', counts.glow_lichen && 'lišejníkem'].filter(Boolean);
-  lines.push(`Navíc je v ní ${fmtN(counts[HELPER] ?? 0)}× ${HELPER}: řada nad horním okrajem mapy${props.length ? ` a podpěry pod ${props.join(' a ')}` : ''}. Na mapě nebude vidět.`);
+  const weak = [...new Set(Object.keys(notes.supported).map((n) => (n.endsWith('_carpet') ? 'koberce' : blockCs(n).toLowerCase())))];
+  lines.push(`Navíc je v ní ${fmtN(counts[HELPER] ?? 0)}× ${HELPER}: řada nad horním okrajem mapy${weak.length ? ` a podpěry pod bloky, které samy nedrží (${weak.join(', ')})` : ''}. Na mapě nebude vidět.`);
   if (notes.water) lines.push(`Voda (${fmtN(notes.water)} bodů) dostane hráz z ${fmtN(counts[GLASS] ?? 0)}× ${GLASS}, aby neutekla, a sklo mapa nevidí. Odstín vody dělá hloubka: 1, 5 nebo 10 bloků.`);
-  if (notes.swapped) lines.push(`Vedle vody je místo glow_lichen blok verdant_froglight a místo cobweb blok mushroom_stem (${fmtN(notes.swapped)}×), voda by lišejník a pavučinu spláchla. Barva na mapě je stejná.`);
+  if (notes.swapped) lines.push(`Co by voda spláchla (lišejník, pavučina, koberec), je vedle vody vyměněné za pevný blok se stejnou barvou na mapě (${fmtN(notes.swapped)}×).`);
   if (notes.transparent) lines.push(`Průhledná místa (${fmtN(notes.transparent)} bodů) zůstanou bez bloků. Na mapě v nich bude vidět, co je pod stavbou, a bod hned pod nimi může mít jiný odstín.`);
   $('#build-notes').replaceChildren(...lines.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
   const spot = buildSpot();
@@ -4668,7 +4761,7 @@ $$('[data-build-mode]').forEach((b) => b.addEventListener('click', async () => {
   requestRender();
   changed();
   await fresh();
-  buildNow = buildPlan(result.bytes, result.W, result.H);
+  buildNow = buildPlan(result.bytes, result.W, result.H, blockOf);
   $('#build-mode').hidden = true;
   $('#build-ready').hidden = false;
   fillBuild();

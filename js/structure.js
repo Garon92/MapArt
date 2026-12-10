@@ -18,21 +18,25 @@ const WATER = 12;
 const WATER_DEPTH = [10, 5, 1]; // hloubka vody pro odstín 0 (tmavá), 1 (střední), 2 (světlá)
 export const HELPER = 'cobblestone'; // horní řada a podpěry: mapa je nevidí (jsou mimo ni nebo pod jiným blokem)
 export const GLASS = 'glass';         // hráz kolem vody a dno pod ní: pro mapu průhledné
-const PROPS = { oak_leaves: { persistent: 'true' }, glow_lichen: { down: 'true' } }; // listí neopadá, lišejník drží na bloku pod sebou
-const NEEDS_SUPPORT = new Set(['sand', 'glow_lichen']); // bez bloku pod sebou spadne nebo se neudrží
-// Lišejník a pavučinu voda spláchne. Vedle vody proto přijde pevný blok se stejnou barvou na mapě.
-export const SOLID_INSTEAD = { glow_lichen: 'verdant_froglight', cobweb: 'mushroom_stem' };
+// listí neopadá, lišejník drží na bloku pod sebou
+const propsOf = (name) => (name.endsWith('_leaves') ? { persistent: 'true' } : name === 'glow_lichen' ? { down: 'true' } : null);
+/** Bez bloku pod sebou spadne (písek, štěrk) nebo se neudrží (koberec, lišejník). */
+export const needsSupport = (name) => name === 'sand' || name === 'red_sand' || name === 'gravel' || name === 'glow_lichen' || name.endsWith('_carpet');
+/** Co voda spláchne (lišejník, pavučina, koberec): vedle vody místo toho pevný blok se stejnou barvou na mapě. */
+export const solidInstead = (name) => (name === 'glow_lichen' ? 'verdant_froglight' : name === 'cobweb' ? 'mushroom_stem'
+  : name.endsWith('_carpet') ? name.replace(/_carpet$/, '_wool') : null);
 
 /**
  * Plán stavby z bajtů mapy (šířka W, výška H, bajt = id × 4 + odstín, 0 průhledné).
  * Bloky mají souřadnice uvnitř stavby: x 1..W a z 1..H jsou body mapy, z = 0 je pomocná řada na severu,
  * x = 0, x = W + 1 a z = H + 1 jsou okraj jen pro sklo kolem vody. Výška začíná od 0.
+ * blockOf(id) vybere blok pro barvu (jinak výchozí z palety).
  */
-export function buildPlan(bytes, W, H) {
+export function buildPlan(bytes, W, H, blockOf = (id) => BLOCKS.get(id)) {
   const cells = new Map(); // "x,y,z" -> název bloku
   const put = (x, y, z, name) => cells.set(`${x},${y},${z}`, name);
   const water = [];
-  const notes = { water: 0, transparent: 0, loose: 0, darkest: 0, swapped: 0 };
+  const notes = { water: 0, transparent: 0, loose: 0, darkest: 0, swapped: 0, supported: {} }; // supported: blok -> počet podpěr
   const n = H + 1; // uzel 0 = pomocná řada, uzel k = bod mapy z = k - 1
   const rel = new Int8Array(n); // vztah uzlu k k předchozímu: 1 výš, 0 stejně, -1 níž, 2 bez vztahu
   const has = new Uint8Array(n);
@@ -65,9 +69,9 @@ export function buildPlan(bytes, W, H) {
         put(x + 1, y - depth, k, GLASS);
         continue;
       }
-      const name = BLOCKS.get(b >> 2);
+      const name = blockOf(b >> 2);
       put(x + 1, y, k, name);
-      if (NEEDS_SUPPORT.has(name)) put(x + 1, y - 1, k, HELPER);
+      if (needsSupport(name)) { put(x + 1, y - 1, k, HELPER); notes.supported[name] = (notes.supported[name] ?? 0) + 1; }
     }
   }
   // hráz: vedle každé vody, kde nic není, sklo (jinak by voda tekla do volného místa)
@@ -75,8 +79,10 @@ export function buildPlan(bytes, W, H) {
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const key = `${x + dx},${y},${z + dz}`;
       const name = cells.get(key);
-      if (name === undefined) cells.set(key, GLASS);
-      else if (SOLID_INSTEAD[name]) { cells.set(key, SOLID_INSTEAD[name]); notes.swapped++; }
+      const solid = name === undefined ? GLASS : solidInstead(name);
+      if (!solid) continue;
+      cells.set(key, solid);
+      if (name !== undefined) notes.swapped++;
     }
   }
   let minY = Infinity, maxY = -Infinity;
@@ -132,7 +138,7 @@ export function structureNbt(plan, dataVersion = STRUCTURE_DATA_VERSION) {
   w.tag(9, 'palette'); w.u8(10); w.i32(states.size);
   for (const name of states.keys()) {
     w.tag(8, 'Name'); w.str(`minecraft:${name}`);
-    const props = PROPS[name];
+    const props = propsOf(name);
     if (props) {
       w.tag(10, 'Properties');
       for (const [k, v] of Object.entries(props)) { w.tag(8, k); w.str(v); }

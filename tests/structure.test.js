@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gunzipSync } from 'node:zlib';
-import { BASE_COLORS } from '../js/palette.js';
+import { BASE_COLORS, blockChoices, BLOCK_NAMES } from '../js/palette.js';
 import { quantize } from '../js/convert.js';
-import { buildPlan, structureNbt, gzip, mapCorner, HELPER, GLASS, SOLID_INSTEAD, STRUCTURE_DATA_VERSION } from '../js/structure.js';
+import { buildPlan, structureNbt, gzip, mapCorner, needsSupport, solidInstead, HELPER, GLASS, STRUCTURE_DATA_VERSION } from '../js/structure.js';
 
-const ID = new Map(BASE_COLORS.map(([id, , , block]) => [block, id]));
+const ID = new Map(BASE_COLORS.flatMap(([id]) => blockChoices(id).map((block) => [block, id])));
 ID.set(HELPER, -1); // pomocný blok není barva z obrázku (v testech se ho mapa nesmí „dotknout“)
-for (const [weak, solid] of Object.entries(SOLID_INSTEAD)) ID.set(solid, ID.get(weak)); // stejná barva na mapě
+const supported = (counts) => Object.entries(counts).reduce((a, [name, n]) => a + (needsSupport(name) ? n : 0), 0);
+// zadání nezávisle na structure.js: co padá nebo se bez bloku pod sebou neudrží, a co voda spláchne
+const FALLS = (n) => n.endsWith('_carpet') || ['sand', 'red_sand', 'gravel', 'glow_lichen'].includes(n);
+const WASHED = (n) => n.endsWith('_carpet') || ['glow_lichen', 'cobweb'].includes(n);
 
 /** Čtení binárního NBT (jen značky, které šablona stavby používá). */
 function readNbt(buf) {
@@ -86,8 +89,8 @@ function rng(seed) {
 }
 const BUILDABLE = BASE_COLORS.map((c) => c[0]).filter((id) => id !== 12);
 
-function check(bytes, W, H, { skipLoose = false } = {}) {
-  const plan = buildPlan(bytes, W, H);
+function check(bytes, W, H, { skipLoose = false, blockOf } = {}) {
+  const plan = buildPlan(bytes, W, H, blockOf);
   const root = readNbt(structureNbt(plan));
   assert.equal(root.DataVersion, STRUCTURE_DATA_VERSION);
   assert.deepEqual(root.size, plan.size);
@@ -114,7 +117,8 @@ test('stavba ze schodů: mapa z bloků vyjde bod po bodu stejně, výška je co 
   const { plan } = check(bytes, W, H);
   assert.deepEqual([plan.size[0], plan.size[2]], [130, 130]);
   assert.ok(plan.size[1] < 20, `náhodné schody jsou nízké (${plan.size[1]})`);
-  assert.equal(plan.counts[HELPER], 128 + (plan.counts.sand ?? 0) + (plan.counts.glow_lichen ?? 0), 'pomocná řada + podpěry pod pískem a lišejníkem');
+  assert.equal(plan.counts[HELPER], 128 + supported(plan.counts), 'pomocná řada + podpěry pod pískem a lišejníkem');
+  assert.ok(plan.counts.sand > 0 && plan.counts.glow_lichen > 0);
   assert.equal(plan.counts[GLASS], undefined, 'bez vody žádné sklo');
 });
 
@@ -149,7 +153,7 @@ test('voda: hloubka podle odstínu, kolem hráz ze skla, nic neteče ven', () =>
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const next = at.get(`${x + dx},${y},${z + dz}`);
       assert.ok(next, `voda ${key} má vedle sebe blok`);
-      assert.ok(next !== 'minecraft:glow_lichen' && next !== 'minecraft:cobweb', `vedle vody ${key} není nic, co voda spláchne`);
+      assert.ok(!WASHED(next.replace('minecraft:', '')), `vedle vody ${key} není nic, co voda spláchne`);
     }
     assert.ok(at.has(`${x},${y - 1},${z}`), `voda ${key} má pod sebou blok`);
   }
@@ -171,6 +175,34 @@ test('průhledná místa zůstanou bez bloku, písek a lišejník mají podpěru
   }
 });
 
+test('vybrané bloky: koberce, štěrk i jiné bloky dají stejnou mapu, co spadne nebo uplave, má podpěru a hráz', () => {
+  for (const seed of [21, 22, 23]) {
+    const r = rng(seed);
+    const pick = new Map(BASE_COLORS.map(([id]) => { const c = blockChoices(id); return [id, c[Math.floor(r() * c.length)]]; }));
+    for (const id of [8, 11, 15, 25]) pick.set(id, blockChoices(id).find((b) => b.endsWith('_carpet') || b === 'gravel' || b === 'red_sand') ?? pick.get(id));
+    const W = 64, H = 64;
+    const bytes = new Uint8Array(W * H).map((_, i) => {
+      const x = i % W, z = (i / W) | 0;
+      if (((x >> 2) + (z >> 3)) % 4 === 0) return 12 * 4 + Math.floor(r() * 3);
+      const id = r() < 0.5 ? [8, 11, 15, 25, 3, 61][Math.floor(r() * 6)] : BUILDABLE[Math.floor(r() * BUILDABLE.length)];
+      return id * 4 + Math.floor(r() * 3);
+    });
+    const { root, plan } = check(bytes, W, H, { blockOf: (id) => pick.get(id) });
+    for (const [id, block] of pick) if (id !== 12 && bytes.some((b) => b >> 2 === id)) assert.ok(plan.counts[block] > 0 || solidInstead(block), `${block} je ve stavbě`);
+    assert.ok(['white_carpet', 'gravel', 'red_sand'].some((b) => plan.counts[b] > 0));
+    const row = bytes.reduce((a, b, i) => a + (i < W && b >> 2 !== 12 ? 1 : 0), 0);
+    const props = bytes.reduce((a, b) => a + (b >> 2 !== 12 && FALLS(pick.get(b >> 2)) ? 1 : 0), 0);
+    assert.equal(plan.counts[HELPER], row + props, 'pomocná řada + podpěry (zůstanou i pod bloky vyměněnými u vody)');
+    assert.ok(plan.notes.swapped > 0, 'u vody vyměněné koberce, lišejník nebo pavučina');
+    const at = new Map(root.blocks.map(({ pos, state }) => [pos.join(','), root.palette[state].Name.replace('minecraft:', '')]));
+    for (const [key, name] of at) {
+      const [x, y, z] = key.split(',').map(Number);
+      if (FALLS(name)) assert.equal(at.get(`${x},${y - 1},${z}`), HELPER, `${name} na ${key} má podpěru`);
+      if (name === 'water') for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) assert.ok(!WASHED(at.get(`${x + dx},${y},${z + dz}`)), `u vody ${key} nic, co spláchne`);
+    }
+  }
+});
+
 test('víc map pod sebou: odstíny navazují přes hranici map, fotka ze schodů sedí', () => {
   const W = 128, H = 256;
   const rgba = new Uint8Array(W * H * 4);
@@ -185,6 +217,27 @@ test('víc map pod sebou: odstíny navazují přes hranici map, fotka ze schodů
     assert.deepEqual([plan.size[0], plan.size[2]], [130, 258]);
     if (mode === 'flat' && !plan.counts.water) assert.ok(plan.size[1] <= 2);
   }
+});
+
+test('bloky na výběr: výchozí první, každý blok jen u jedné barvy a s českým názvem', () => {
+  const seen = new Map();
+  for (const [id, , , block] of BASE_COLORS) {
+    const choices = blockChoices(id);
+    assert.equal(choices[0], block, `výchozí blok barvy ${id}`);
+    for (const b of choices) {
+      assert.match(b, /^[a-z_]+$/);
+      assert.ok(!seen.has(b), `${b} je jen u jedné barvy`);
+      seen.set(b, id);
+      assert.ok(BLOCK_NAMES[b], `${b} má český název`);
+    }
+  }
+  assert.deepEqual(blockChoices(12), ['water'], 'voda nemá náhradu');
+  assert.ok(!seen.has('dirt') && !seen.has('ice'), 'hlína (přeroste tráva) a led (taje) se nenabízí');
+  for (const b of seen.keys()) {
+    const solid = solidInstead(b);
+    if (solid) assert.equal(seen.get(solid), seen.get(b), `${solid} má na mapě stejnou barvu jako ${b}`);
+  }
+  assert.ok(BLOCK_NAMES[HELPER] && BLOCK_NAMES[GLASS]);
 });
 
 test('zabalení gzipem a roh mapy ve světě', async () => {
