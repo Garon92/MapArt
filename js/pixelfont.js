@@ -273,7 +273,8 @@ function kern(prev, ch) {
   return prev && prev !== ' ' && (ch === 'j' || ch === 'ȷ') && !DESCENDERS.has(prev) ? 1 : 0;
 }
 
-export function pixelTextMask(text, scale = 1, align = 'center') {
+/** ids = true: místo jedniček nese maska číslo písmena (1, 2, 3…, mezery se nepočítají, nejvýš 255), pro duhový nápis. */
+export function pixelTextMask(text, scale = 1, align = 'center', ids = false) {
   const lines = cleanText(text).split('\n');
   const widths = lines.map((line) => {
     const chars = [...line];
@@ -283,6 +284,7 @@ export function pixelTextMask(text, scale = 1, align = 'center') {
   const h0 = lines.length * LINE - (LINE - (TOP + CAP + 2));
   const w = w0 * scale, h = h0 * scale;
   const mask = new Uint8Array(w * h);
+  let n = 0;
   lines.forEach((line, li) => {
     let x = align === 'left' ? 0 : align === 'right' ? w0 - widths[li] : Math.floor((w0 - widths[li]) / 2);
     const top = li * LINE + TOP;
@@ -291,12 +293,14 @@ export function pixelTextMask(text, scale = 1, align = 'center') {
       const g = glyph(ch);
       x -= kern(prev, ch);
       prev = ch;
+      if (ch.trim()) n++;
+      const v = ids ? Math.max(1, Math.min(255, n)) : 1;
       for (const [gx, gy] of g.px) {
         const px = x + gx, py = top + gy;
         if (px < 0 || py < 0 || px >= w0 || py >= h0) continue;
         for (let sy = 0; sy < scale; sy++) {
           const row = (py * scale + sy) * w;
-          for (let sx = 0; sx < scale; sx++) mask[row + px * scale + sx] = 1;
+          for (let sx = 0; sx < scale; sx++) mask[row + px * scale + sx] = v;
         }
       }
       x += g.w + 1;

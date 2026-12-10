@@ -368,6 +368,21 @@ test('odstranění pozadí: bílé pozadí pryč i se šumem, uzavřené bílé 
   assert.equal(cutBackground(clear, W, H, 30).skip, 'transparent');
 });
 
+test('duhový nápis: maska nese čísla písmen bez mezer a barvy se po písmenech střídají', async () => {
+  const { pixelTextMask } = await import('../js/pixelfont.js');
+  const { paintText } = await import('../js/convert.js');
+  const ids = pixelTextMask('AB C\nD', 2, 'center', true);
+  assert.deepEqual([...new Set(ids.mask)].sort(), [0, 1, 2, 3, 4]);        // mezera se nepočítá, řádek pokračuje
+  assert.deepEqual([...new Set(pixelTextMask('AB C', 2).mask)].sort(), [0, 1]); // bez duhy jedničky jako dřív
+  const bytes = new Uint8Array(5);
+  paintText(bytes, 5, 1, Uint8Array.from([1, 2, 3, 0, 4]), [10, 20, 30]);
+  assert.deepEqual([...bytes], [10, 20, 30, 0, 10]);
+  // obrys kolem duhy funguje jako u jedné barvy
+  const out = new Uint8Array(9);
+  paintText(out, 3, 3, Uint8Array.from([0, 0, 0, 0, 2, 0, 0, 0, 0]), [10, 20], 'outline', 99, 1);
+  assert.deepEqual([...out], [99, 99, 99, 99, 20, 99, 99, 99, 99]);
+});
+
 test('zarovnání řádků pixelového písma: vlevo začínají, vpravo končí na stejném sloupci', async () => {
   const { pixelTextMask } = await import('../js/pixelfont.js');
   const edges = (m) => {

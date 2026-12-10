@@ -376,6 +376,7 @@ export function shiftMask(mask, width, height, dx, dy) {
 /**
  * Nápis do bajtů mapy: nejdřív okraj (obrys nebo stín), pak písmena.
  * effect: 'outline' | 'shadow' | 'none'; size = šířka obrysu nebo posun stínu v bodech.
+ * textByte: jedna barva, nebo pole barev, které se střídají po písmenech (maska pak nese číslo písmena od 1).
  */
 export function paintText(bytes, width, height, mask, textByte, effect = 'none', effectByte = -1, size = 1) {
   if (effect === 'box' && effectByte >= 0) {
@@ -404,7 +405,12 @@ export function paintText(bytes, width, height, mask, textByte, effect = 'none',
     const around = effect === 'shadow' ? shiftMask(mask, width, height, size, size) : dilate(mask, width, height, size);
     for (let i = 0; i < bytes.length; i++) if (around[i] && !mask[i]) bytes[i] = effectByte;
   }
-  for (let i = 0; i < bytes.length; i++) if (mask[i]) bytes[i] = textByte;
+  if (Array.isArray(textByte)) {
+    const n = textByte.length;
+    for (let i = 0; i < bytes.length; i++) if (mask[i]) bytes[i] = textByte[(mask[i] - 1) % n];
+  } else {
+    for (let i = 0; i < bytes.length; i++) if (mask[i]) bytes[i] = textByte;
+  }
   return bytes;
 }
 

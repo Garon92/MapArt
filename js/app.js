@@ -17,6 +17,14 @@ const FONTS = {
   serif: { label: 'Patkové', css: '700 {s}px Fraunces, Georgia, serif', min: 8, max: 240, unit: ' px' },
 };
 const EFFECTS = { outline: 'Obrys', shadow: 'Stín', box: 'Podklad', none: 'Bez okraje' };
+// Duhový nápis: každé písmeno jinou barvou, pořád dokola červená, oranžová, žlutá, zelená, modrá, fialová
+// (oheň, oranžová vlna, žlutá vlna, smaragd, lapis, purpurová vlna; nejsvětlejší odstín, který paleta má).
+const RAINBOW = 'rainbow';
+const RAINBOW_IDS = [4, 15, 18, 33, 32, 16];
+const rainbowBytes = (mode) => {
+  const shade = PALETTE_MODES[mode].shades.includes(2) ? 2 : 1;
+  return RAINBOW_IDS.map((id) => id * 4 + shade);
+};
 const ZOOM_STEPS = [0.125, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32];
 const WHITE = 34;   // sníh, nejsvětlejší odstín
 const BLACK = 118;  // černá vlna
@@ -151,6 +159,7 @@ function sanitizeText(t) {
     x: num(t?.x, -1, 2, 0.5),
     y: num(t?.y, -1, 2, 0.5),
     color: paletteByte(t?.color, WHITE),
+    fill: oneOf(t?.fill, ['color', RAINBOW], 'color'),
     effect: oneOf(t?.effect, Object.keys(EFFECTS), 'outline'),
     effectColor: paletteByte(t?.effectColor, BLACK),
     effectSize: int(t?.effectSize, 1, 6, 1),
@@ -355,7 +364,7 @@ function textMask(t, W, H) {
   const cx = Math.round(t.x * W), cy = Math.round(t.y * H);
   let ox, oy, mw, mh, on;
   if (t.font === 'pixel') {
-    const m = pixelTextMask(t.text, t.size, t.align);
+    const m = pixelTextMask(t.text, t.size, t.align, t.fill === RAINBOW);
     ox = cx - Math.floor(m.w / 2);
     oy = cy - Math.floor(m.capBlock / 2) - m.capTop;
     mw = m.w; mh = m.h;
@@ -397,6 +406,31 @@ function textMask(t, W, H) {
     lines.forEach((line, i) => tctx.fillText(line, ax, first + i * lh));
     const a = tctx.getImageData(ox, oy, mw, mh).data;
     on = (i) => a[i * 4 + 3] >= 128;
+    if (t.fill === RAINBOW) {
+      // duha: bod patří písmenu, do jehož šířky na svém řádku padne (mezery se nepočítají)
+      let n = 0;
+      const rows = lines.map((line) => {
+        const width = tctx.measureText(line).width;
+        const start = t.align === 'left' ? ax : t.align === 'right' ? ax - width : ax - width / 2;
+        const edges = [], ids = [];
+        let prefix = '';
+        for (const ch of line) {
+          prefix += ch;
+          edges.push(start + tctx.measureText(prefix).width);
+          if (ch.trim()) n++;
+          ids.push(Math.max(1, Math.min(255, n)));
+        }
+        return { edges, ids };
+      });
+      on = (i) => {
+        if (a[i * 4 + 3] < 128) return 0;
+        const x = ox + (i % mw) + 0.5, y = oy + Math.floor(i / mw) + 0.5;
+        const { edges, ids } = rows[Math.max(0, Math.min(lines.length - 1, Math.round((y - first + cap / 2) / lh)))];
+        let k = 0;
+        while (k < edges.length - 1 && x >= edges[k]) k++;
+        return ids[k] ?? 1;
+      };
+    }
   }
   const mask = new Uint8Array(mw * mh);
   let x0 = W, y0 = H, x1 = -1, y1 = -1;
@@ -405,8 +439,10 @@ function textMask(t, W, H) {
     if (yy < 0 || yy >= H) continue;
     for (let x = 0; x < mw; x++) {
       const xx = ox + x;
-      if (xx < 0 || xx >= W || !on(y * mw + x)) continue;
-      mask[y * mw + x] = 1;
+      if (xx < 0 || xx >= W) continue;
+      const v = on(y * mw + x);
+      if (!v) continue;
+      mask[y * mw + x] = v;
       if (xx < x0) x0 = xx;
       if (xx > x1) x1 = xx;
       if (yy < y0) y0 = yy;
@@ -667,11 +703,13 @@ function stampText(t, m, mode, W, H, bytes, orig, clip) {
   const local = new Uint8Array(w * h);
   for (let y = m.box.y0; y < m.box.y1; y++) {
     for (let x = m.box.x0; x < m.box.x1; x++) {
-      if (m.mask[(y - m.oy) * m.mw + x - m.ox]) local[(y - y0) * w + x - x0] = 1;
+      const v = m.mask[(y - m.oy) * m.mw + x - m.ox];
+      if (v) local[(y - y0) * w + x - x0] = v; // u duhy číslo písmena
     }
   }
   const layer = new Uint8Array(w * h);
-  paintText(layer, w, h, local, inModeOf(mode, t.color), t.effect, inModeOf(mode, t.effectColor), t.effectSize);
+  const fill = t.fill === RAINBOW ? rainbowBytes(mode) : inModeOf(mode, t.color);
+  paintText(layer, w, h, local, fill, t.effect, inModeOf(mode, t.effectColor), t.effectSize);
   const cx0 = Math.max(x0, clip ? clip.x0 : 0), cy0 = Math.max(y0, clip ? clip.y0 : 0);
   const cx1 = Math.min(x0 + w, clip ? clip.x1 : W), cy1 = Math.min(y0 + h, clip ? clip.y1 : H);
   for (let y = cy0; y < cy1; y++) {
@@ -2369,11 +2407,19 @@ function newText() {
     x: 0.5,
     y: state.texts.length ? 0.5 : 0.82,
     color: WHITE,
+    fill: 'color',
     effect: 'outline',
     effectColor: BLACK,
     effectSize: 1,
     align: 'center',
   };
+}
+
+/** Duha jako pruhy (pro políčko s barvou písmen a volbu v nabídce barev). */
+function rainbowCss() {
+  const cs = rainbowBytes(state.mode).map(rgbCss);
+  const step = 100 / cs.length;
+  return `linear-gradient(90deg, ${cs.map((c, i) => `${c} ${(i * step).toFixed(2)}% ${((i + 1) * step).toFixed(2)}%`).join(', ')})`;
 }
 
 function select(i) {
@@ -2432,7 +2478,8 @@ function textCard(t, i) {
   $('[data-k="size"]', el).value = t.size;
   showSize($('[data-k="size"]', el), t);
   $('[data-k="effect"]', el).value = t.effect;
-  $('[data-pick="color"] .swatch', el).style.background = rgbCss(inMode(t.color));
+  $('[data-pick="color"] .swatch', el).style.background = t.fill === RAINBOW ? rainbowCss() : rgbCss(inMode(t.color));
+  $('[data-pick="color"]', el).title = t.fill === RAINBOW ? 'Písmena: duha' : '';
   $('[data-pick="effectColor"] .swatch', el).style.background = rgbCss(inMode(t.effectColor));
   syncEffect(el, t);
   syncAlign(el, t);
@@ -2601,13 +2648,19 @@ $('#texts').addEventListener('click', (e) => {
     changed();
   } else if (pick) {
     const was = t[pick];
-    const title = pick === 'color' ? 'Barva písmen' : { box: 'Barva podkladu', shadow: 'Barva stínu' }[t.effect] ?? 'Barva obrysu';
-    pickColor(title, was, (b) => {
-      t[pick] = b;
+    const wasFill = t.fill;
+    const letters = pick === 'color';
+    const title = letters ? 'Barva písmen' : { box: 'Barva podkladu', shadow: 'Barva stínu' }[t.effect] ?? 'Barva obrysu';
+    // písmena můžou být i duhová; barva zůstane schovaná pro návrat z duhy
+    const set = (b) => {
+      if (b === RAINBOW) { t[pick] = was; t.fill = RAINBOW; } else { t[pick] = b; if (letters) t.fill = 'color'; }
+    };
+    pickColor(title, letters && t.fill === RAINBOW ? RAINBOW : was, (b) => {
+      set(b);
       renderTextCards();
       requestRender();
       changed();
-    }, { preview: (b) => { t[pick] = b ?? was; requestRender(); } });
+    }, { rainbow: letters, preview: (b) => { if (b === null) { t[pick] = was; t.fill = wasFill; } else set(b); requestRender(); } });
   } else if (es) {
     t.effectSize = Math.min(6, Math.max(1, t.effectSize + Number(es)));
     e.target.closest('.stepper').querySelector('output').textContent = String(t.effectSize);
@@ -2655,7 +2708,7 @@ $('#add-text').addEventListener('click', () => {
  * Výběr barvy z mřížky. preview(byte) = barva jen na zkoušku (najetí myší, šipky), preview(null) = zpátky
  * na původní; v náhledu je tak hned vidět, jak barva vyjde, a bez kliknutí se nic nezmění.
  */
-function pickColor(title, current, onPick, { transparent = false, preview = null } = {}) {
+function pickColor(title, current, onPick, { transparent = false, rainbow = false, preview = null } = {}) {
   const dlg = $('#picker');
   const grid = $('#picker-grid');
   const hover = $('#picker-hover');
@@ -2680,7 +2733,7 @@ function pickColor(title, current, onPick, { transparent = false, preview = null
   }, { once: true });
   $('#picker-title').textContent = title;
   const shades = [3, 0, 1, 2].filter((s) => PALETTE_MODES[state.mode].shades.includes(s));
-  const cur = current < 0 ? -1 : inMode(current);
+  const cur = current === RAINBOW ? RAINBOW : current < 0 ? -1 : inMode(current);
   grid.replaceChildren();
   if (transparent) {
     const b = document.createElement('button');
@@ -2692,6 +2745,22 @@ function pickColor(title, current, onPick, { transparent = false, preview = null
     b.addEventListener('pointerenter', (e) => show(e.pointerType === 'mouse'));
     b.addEventListener('focus', () => show(true));
     b.addEventListener('click', () => choose(-1));
+    grid.append(b);
+  }
+  if (rainbow) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'none rainbow';
+    const strip = document.createElement('span');
+    strip.className = 'rainbow-strip';
+    strip.setAttribute('aria-hidden', 'true');
+    strip.style.background = rainbowCss();
+    b.append(strip, 'Duha: každé písmeno jinou barvou');
+    if (cur === RAINBOW) b.classList.add('on');
+    const show = (test) => { hover.textContent = 'Duha: písmena se střídají v barvách červená, oranžová, žlutá, zelená, modrá a fialová.'; if (test) tryOn(RAINBOW); };
+    b.addEventListener('pointerenter', (e) => show(e.pointerType === 'mouse'));
+    b.addEventListener('focus', () => show(true));
+    b.addEventListener('click', () => choose(RAINBOW));
     grid.append(b);
   }
   for (const [id] of BASE_COLORS) {
@@ -3730,7 +3799,7 @@ const TEMPLATES = [
     id: 'birthday', name: 'Přání',
     make: () => ({
       background: C.quartz, borderWidth: 3, borderColor: C.pink,
-      texts: [T('♥', 0.2, 2, C.red), T('Všechno\nnejlepší!', 0.48, 2, C.red), T('Jméno', 0.8, 2, C.black)],
+      texts: [T('♥', 0.2, 2, C.red), T('Všechno\nnejlepší!', 0.48, 2, C.red, { fill: 'rainbow', effect: 'outline', effectColor: C.black }), T('Jméno', 0.8, 2, C.black)],
     }),
   },
   {
