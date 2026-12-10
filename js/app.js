@@ -391,13 +391,15 @@ function drawSource(W, H, st, s) {
 
 /**
  * Maska nápisu jen v okolí písmen, ať se u velkých obrázků nepracuje s celou plochou.
- * Vrací { box, ox, oy, mw, mh, mask }: box je těsný obdélník bodů nápisu v mapě,
- * mask (mw × mh) začíná v mapě na ox, oy a body mimo mapu v ní nejsou.
+ * Vrací { box, ext, ox, oy, mw, mh, mask }: box je těsný obdélník bodů nápisu v mapě,
+ * ext kam písmena sahají celá, i za okraj mapy, mask (mw × mh) začíná v mapě na ox, oy
+ * a body mimo mapu v ní nejsou.
  */
 function textMask(t, W, H) {
   if (!t.text.trim()) return null;
   const cx = Math.round(t.x * W), cy = Math.round(t.y * H);
   let ox, oy, mw, mh, on;
+  let measured = null; // písmo z prohlížeče: kam sahá podle měření (maska se ořízne mapou)
   if (t.font === 'pixel') {
     const m = pixelTextMask(t.text, t.size, t.align, t.fill === RAINBOW);
     ox = cx - Math.floor(m.w / 2);
@@ -432,11 +434,12 @@ function textMask(t, W, H) {
       top = Math.min(top, b - mt.actualBoundingBoxAscent);
       bottom = Math.max(bottom, b + mt.actualBoundingBoxDescent);
     });
+    measured = r > l && bottom > top ? { x0: Math.floor(l), y0: Math.floor(top), x1: Math.ceil(r), y1: Math.ceil(bottom) } : null;
     ox = Math.max(0, Math.floor(l) - 3);
     oy = Math.max(0, Math.floor(top) - 3);
     mw = Math.min(W, Math.ceil(r) + 3) - ox;
     mh = Math.min(H, Math.ceil(bottom) + 3) - oy;
-    if (!(mw > 0 && mh > 0)) return { box: null };
+    if (!(mw > 0 && mh > 0)) return { box: null, ext: measured };
     tctx.clearRect(ox, oy, mw, mh);
     lines.forEach((line, i) => tctx.fillText(line, ax, first + i * lh));
     const a = tctx.getImageData(ox, oy, mw, mh).data;
@@ -484,7 +487,27 @@ function textMask(t, W, H) {
       y1 = yy;
     }
   }
-  return { ox, oy, mw, mh, mask, box: x1 < 0 ? null : { x0, y0, x1: x1 + 1, y1: y1 + 1 } };
+  const box = x1 < 0 ? null : { x0, y0, x1: x1 + 1, y1: y1 + 1 };
+  let ext = box; // celý v mapě: kam sahá, je těsný obdélník v ní
+  if (measured) {
+    if (measured.x0 < 0 || measured.y0 < 0 || measured.x1 > W || measured.y1 > H) ext = measured;
+  } else if (ox < 0 || oy < 0 || ox + mw > W || oy + mh > H) ext = maskExtent(on, mw, mh, ox, oy);
+  return { ox, oy, mw, mh, mask, box, ext };
+}
+
+/** Těsný obdélník bodů celé masky (i těch mimo mapu), x1 a y1 už za ním. */
+function maskExtent(on, mw, mh, ox, oy) {
+  let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+  for (let y = 0; y < mh; y++) {
+    for (let x = 0; x < mw; x++) {
+      if (!on(y * mw + x)) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      y1 = y;
+    }
+  }
+  return x1 < 0 ? null : { x0: ox + x0, y0: oy + y0, x1: ox + x1 + 1, y1: oy + y1 + 1 };
 }
 
 let renderQueued = false;
@@ -632,8 +655,9 @@ function compose() {
       }
     }
   }
-  result = { W, H, bytes, rgba: bytesToRgba(bytes), orig: base.orig, boxes: base.boxes, counts: colorCounts(bytes) };
+  result = { W, H, bytes, rgba: bytesToRgba(bytes), orig: base.orig, boxes: base.boxes, exts: base.exts ?? [], counts: colorCounts(bytes) };
   syncCutoutHint();
+  syncFit();
   drawView();
   updateInfo();
   updateSizeHint();
@@ -727,16 +751,17 @@ function withTexts(im, st) {
   const key = `${im.key}|${fontsVersion}|${JSON.stringify(st.texts)}`;
   // from, texts a fonts potřebuje patchTexts: pozná podle nich, co se od složení změnilo
   const info = { key, W, H, from: im, texts: st.texts.map((t) => JSON.stringify(t)), fonts: fontsVersion };
-  if (!st.texts.length) return { ...info, bytes: im.bytes, orig: im.orig, boxes: [] };
+  if (!st.texts.length) return { ...info, bytes: im.bytes, orig: im.orig, boxes: [], exts: [] };
   const bytes = im.bytes.slice();
   const orig = im.orig.slice();
-  const boxes = [];
+  const boxes = [], exts = [];
   for (const t of st.texts) {
     const m = textMask(t, W, H);
     boxes.push(m?.box ?? null);
+    exts.push(m?.ext ?? null);
     if (m?.box) stampText(t, m, st.mode, W, H, bytes, orig);
   }
-  return { ...info, bytes, orig, boxes };
+  return { ...info, bytes, orig, boxes, exts };
 }
 
 // obrys, stín i podklad sahají nejvýš o šířku okraje a dva body dál než písmena
@@ -784,6 +809,7 @@ function patchTexts(key) {
   const { W, H, bytes, orig } = base;
   const texts = cur.map((t) => JSON.stringify(t));
   const boxes = base.boxes.slice();
+  const exts = (base.exts ?? []).slice();
   const masks = [];
   let x0 = W, y0 = H, x1 = 0, y1 = 0;
   const grow = (b, pad) => {
@@ -796,6 +822,7 @@ function patchTexts(key) {
     grow(boxes[j], textPad(JSON.parse(base.texts[j]))); // kde byl
     masks[j] = textMask(cur[j], W, H);
     boxes[j] = masks[j]?.box ?? null;
+    exts[j] = masks[j]?.ext ?? null;
     grow(boxes[j], textPad(cur[j])); // kde je teď
   }
   x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(W, x1); y1 = Math.min(H, y1);
@@ -814,10 +841,12 @@ function patchTexts(key) {
     }
     dirty = dirty ? { x0: Math.min(dirty.x0, x0), y0: Math.min(dirty.y0, y0), x1: Math.max(dirty.x1, x1), y1: Math.max(dirty.y1, y1) } : clip;
   }
-  Object.assign(base, { key, texts, boxes });
+  Object.assign(base, { key, texts, boxes, exts });
   result.boxes = boxes;
+  result.exts = exts;
   drawStroke(); // přenese změněné místo do výsledku (i s ručními úpravami) a do náhledu
   moveSelection();
+  syncFit();
   clearTimeout(composeLater);
   composeLater = setTimeout(() => { if (result) compose(); }, waiters.length ? 0 : 300); // result = null: mezitím nová mapa
   return true;
@@ -830,6 +859,7 @@ function moveSelection() {
   const rect = $('#overlay .sel');
   if (!box !== !rect) { layoutView(); return; } // rámeček má přibýt nebo zmizet
   if (!box) return;
+  rect.classList.toggle('cut', Boolean(selectedCut()));
   const p = 2 / viewScale;
   rect.setAttribute('x', box.x0 - p);
   rect.setAttribute('y', box.y0 - p);
@@ -1295,7 +1325,7 @@ function drawOverlay(cw, ch) {
   const box = selected >= 0 ? result.boxes[selected] : null;
   if (box && view !== 'frames' && view !== 'compare') {
     const p = 2 * k;
-    parts.push(`<rect class="sel" x="${box.x0 - p}" y="${box.y0 - p}" width="${box.x1 - box.x0 + 2 * p}" height="${box.y1 - box.y0 + 2 * p}"/>`);
+    parts.push(`<rect class="sel${selectedCut() ? ' cut' : ''}" x="${box.x0 - p}" y="${box.y0 - p}" width="${box.x1 - box.x0 + 2 * p}" height="${box.y1 - box.y0 + 2 * p}"/>`);
   }
   placeTextEdit(box && view !== 'frames' && view !== 'compare' && tool === 'move' && !drag ? box : null, cw / result.W, cw, ch);
   parts.push('<g id="line-preview" style="display:none"><line class="ruler-b"/><line class="ruler-w"/></g>');
@@ -1414,6 +1444,7 @@ function pixelAt(e) {
 }
 
 const inside = (q) => q.x >= 0 && q.y >= 0 && q.x < result.W && q.y < result.H;
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const paintValue = () => (tool === 'eraser' ? 0 : paintColor < 0 ? 1 : paintColor);
 
 /** Levý horní roh štětce: se středem v bodě, v mřížce celé políčko, ve kterém bod leží. */
@@ -1624,8 +1655,9 @@ viewCanvas.addEventListener('pointermove', (e) => {
   const dx = (e.clientX - drag.sx) / viewScale, dy = (e.clientY - drag.sy) / viewScale;
   if (drag.kind === 'text') {
     const t = state.texts[drag.i];
-    t.x = drag.x + dx / result.W;
-    t.y = drag.y + dy / result.H;
+    // střed nápisu zůstane na mapě: celý odtažený nápis by nebyl vidět ani by na něj nešlo klepnout
+    t.x = clamp01(drag.x + dx / result.W);
+    t.y = clamp01(drag.y + dy / result.H);
     // přichytit na střed (celého obrázku nebo jedné mapy), s Altem ne; prst je méně přesný než myš
     const tol = e.pointerType === 'mouse' ? 6 : 10;
     const sx = e.altKey ? null : snapTo(t.x, state.columns, result.W, tol);
@@ -1911,8 +1943,8 @@ viewCanvas.addEventListener('keydown', (e) => {
   const step = e.shiftKey ? 8 : 1;
   if (selected >= 0) {
     const t = state.texts[selected];
-    t.x += (d[0] * step) / result.W;
-    t.y += (d[1] * step) / result.H;
+    t.x = clamp01(t.x + (d[0] * step) / result.W);
+    t.y = clamp01(t.y + (d[1] * step) / result.H);
   } else if (source) {
     state.offsetX += (d[0] * step) / result.W;
     state.offsetY += (d[1] * step) / result.H;
@@ -2756,8 +2788,16 @@ function textCard(t, i) {
       <div class="field-head"><label for="tx-${i}">Text</label>
         <span class="sym-seg" role="group" aria-label="Vložit znak">${SYMBOLS.map(([ch, name]) => `<button type="button" data-sym="${ch}" aria-label="Vložit ${name}" title="Vložit ${name}">${ch}</button>`).join('')}<button type="button" data-act="symbols" aria-haspopup="dialog" aria-label="Další znaky" title="Další znaky: kytka, dort, dárek, diamant, meč, krumpáč, domek…">⋯</button></span>
       </div>
-      <textarea id="tx-${i}" rows="2" maxlength="200" data-k="text" spellcheck="false" aria-describedby="txw-${i}"></textarea>
+      <textarea id="tx-${i}" rows="2" maxlength="200" data-k="text" spellcheck="false" aria-describedby="txw-${i} txf-${i}"></textarea>
       <p class="hint warn text-warn" id="txw-${i}" hidden></p>
+      <div class="text-fit" hidden>
+        <p class="hint warn text-warn" id="txf-${i}"></p>
+        <div class="row buttons">
+          <button type="button" class="btn small" data-act="fit-size">Zmenšit, ať se vejde</button>
+          <button type="button" class="btn small" data-act="fit-wrap">Na dva řádky</button>
+          <button type="button" class="btn small" data-act="fit-move">Posunout na mapu</button>
+        </div>
+      </div>
     </div>
     <div class="row two">
       <label class="field">Písmo
@@ -2888,6 +2928,126 @@ function syncAlign(card, t) {
 
 function renderTextCards() {
   $('#texts').replaceChildren(...state.texts.map(textCard));
+  syncFit();
+}
+
+// ---------- nápis, který se na mapu nevejde ----------
+// Dlouhé jméno v šabloně uteče přes okraj a kus se uřízne. Pod textem se ukáže upozornění
+// a oprava jedním klepnutím: menší písmo, dva řádky, nebo posun zpátky na mapu.
+
+/** Kam nápis sahá i s obrysem, stínem nebo podkladem (x1, y1 už za ním). */
+function reachOf(t, ext) {
+  const s = t.effectSize ?? 1;
+  const b = Math.max(1, s) + 1;
+  const [l, r, u, d] = t.effect === 'outline' ? [s, s, s, s] : t.effect === 'shadow' ? [0, s, 0, s] : t.effect === 'box' ? [b, b, b, b] : [0, 0, 0, 0];
+  return { x0: ext.x0 - l, y0: ext.y0 - u, x1: ext.x1 + r, y1: ext.y1 + d };
+}
+
+/** null = vejde se; jinak kind: wide (širší než mapy), tall (vyšší), out (vešel by se, ale je mimo). */
+function fitIssue(t, ext, W, H) {
+  if (!t || !ext) return null;
+  const e = reachOf(t, ext);
+  if (e.x1 - e.x0 > W) return { kind: 'wide', e };
+  if (e.y1 - e.y0 > H) return { kind: 'tall', e };
+  if (e.x0 < 0 || e.y0 < 0 || e.x1 > W || e.y1 > H) return { kind: 'out', e };
+  return null;
+}
+
+function selectedCut() {
+  return selected >= 0 && result ? fitIssue(state.texts[selected], result.exts?.[selected], result.W, result.H) : null;
+}
+
+/** Nejdelší řádek rozdělí v mezeře nejblíž půlce; bez mezery vrátí text, jak byl. */
+function wrapMiddle(text) {
+  const lines = text.split('\n');
+  let li = 0;
+  lines.forEach((l, i) => { if (l.trim().length > lines[li].trim().length) li = i; });
+  const line = lines[li].trim();
+  let best = -1;
+  for (let i = 1; i < line.length - 1; i++) {
+    if (line[i] === ' ' && line[i - 1] !== ' ' && (best < 0 || Math.abs(i - line.length / 2) < Math.abs(best - line.length / 2))) best = i;
+  }
+  if (best < 0) return text;
+  lines.splice(li, 1, line.slice(0, best).trimEnd(), line.slice(best + 1).trimStart());
+  return lines.join('\n');
+}
+
+/** Nápis i na dva řádky: kopie posunutá na mapu, jen když se tak vejde a nepřekryje jiný nápis. */
+function wrapped(t, i, W, H) {
+  const text = wrapMiddle(t.text);
+  if (text === t.text) return null;
+  const w = { ...t, text };
+  moveInside(w, W, H);
+  const ext = textMask(w, W, H)?.ext;
+  if (!ext || fitIssue(w, ext, W, H)) return null;
+  const e = reachOf(w, ext);
+  const clash = state.texts.some((o, j) => {
+    const oe = j !== i && result?.exts?.[j];
+    if (!oe) return false;
+    const r = reachOf(o, oe);
+    return r.x0 < e.x1 && r.x1 > e.x0 && r.y0 < e.y1 && r.y1 > e.y0;
+  });
+  return clash ? null : w;
+}
+
+/** Posune nápis, ať je celý na mapě (když se tam rozměrem vejde). */
+function moveInside(t, W, H) {
+  const ext = textMask(t, W, H)?.ext;
+  if (!ext) return;
+  const e = reachOf(t, ext);
+  if (e.x1 - e.x0 <= W) t.x += (e.x0 < 0 ? -e.x0 : e.x1 > W ? W - e.x1 : 0) / W;
+  if (e.y1 - e.y0 <= H) t.y += (e.y0 < 0 ? -e.y0 : e.y1 > H ? H - e.y1 : 0) / H;
+}
+
+/** Největší menší písmo, se kterým se nápis na mapu vejde (nejvýš na nejmenší písmo). */
+function fitSize(t, W, H) {
+  const f = FONTS[t.font];
+  const fits = (s) => {
+    const ext = textMask({ ...t, size: s }, W, H)?.ext;
+    if (!ext) return true;
+    const e = reachOf(t, ext);
+    return e.x1 - e.x0 <= W && e.y1 - e.y0 <= H;
+  };
+  const ext = textMask(t, W, H)?.ext;
+  if (!ext) return;
+  const e = reachOf(t, ext);
+  const padX = (e.x1 - e.x0) - (ext.x1 - ext.x0), padY = (e.y1 - e.y0) - (ext.y1 - ext.y0);
+  // písmena rostou s velikostí skoro přesně úměrně: odhad, pak po kroku dolů, dokud se nevejde
+  const k = Math.min((W - padX) / Math.max(1, ext.x1 - ext.x0), (H - padY) / Math.max(1, ext.y1 - ext.y0));
+  let s = Math.max(f.min, Math.min(t.size - 1, Math.floor(t.size * k)));
+  while (s > f.min && !fits(s)) s--;
+  t.size = s;
+}
+
+function syncFit() {
+  if (!result?.exts) return;
+  const many = state.columns * state.rows > 1;
+  const map = many ? 'mapy' : 'mapa';
+  $$('.text-card').forEach((card) => {
+    const i = Number(card.dataset.i);
+    const t = state.texts[i];
+    const issue = fitIssue(t, result.exts[i], result.W, result.H);
+    const box = $('.text-fit', card);
+    const e = issue?.e;
+    const gone = Boolean(e) && (e.x1 <= 0 || e.y1 <= 0 || e.x0 >= result.W || e.y0 >= result.H);
+    const key = issue ? JSON.stringify([issue.kind, gone, t.size, t.font, t.text, map, result.exts]) : ''; // i ostatní nápisy (zalomení je nesmí překrýt)
+    if (box.dataset.k === key) return;
+    box.dataset.k = key;
+    box.hidden = !issue;
+    if (!issue) return;
+    const canShrink = issue.kind !== 'out' && t.size > FONTS[t.font].min;
+    const canWrap = issue.kind === 'wide' && Boolean(wrapped(t, i, result.W, result.H));
+    $('[data-act="fit-size"]', box).hidden = !canShrink;
+    $('[data-act="fit-wrap"]', box).hidden = !canWrap;
+    $('[data-act="fit-move"]', box).hidden = issue.kind !== 'out';
+    // když už opravit nejde (nejmenší písmo, bez mezery), aspoň co s tím
+    const stuck = issue.kind !== 'out' && !canShrink && !canWrap;
+    $('p', box).textContent = issue.kind === 'wide' ? `Nápis je širší než ${map}, kraje se uříznou.${stuck ? ' Zkrať ho, nebo přidej mapu na šířku v části Velikost.' : ''}`
+      : issue.kind === 'tall' ? `Nápis je vyšší než ${map}, kus se uřízne.${stuck ? ' Zkrať ho, nebo přidej mapu na výšku v části Velikost.' : ''}`
+        : gone ? `Nápis je celý mimo ${many ? 'mapy' : 'mapu'}, nebude vidět.` : `Kus nápisu je mimo ${many ? 'mapy' : 'mapu'} a uřízne se.`;
+  });
+  const rect = $('#overlay .sel');
+  if (rect) rect.classList.toggle('cut', Boolean(selectedCut()));
 }
 
 const cardIndex = (e) => Number(e.target.closest('.text-card')?.dataset.i ?? -1);
@@ -2984,6 +3144,28 @@ $('#texts').addEventListener('click', (e) => {
     t[act === 'hcenter' ? 'x' : 'y'] = 0.5;
     requestRender();
     changed();
+  } else if (act === 'fit-size' || act === 'fit-wrap' || act === 'fit-move') {
+    if (!result) return;
+    const card = e.target.closest('.text-card');
+    const { W, H } = result;
+    if (act === 'fit-size') {
+      fitSize(t, W, H);
+      const range = $('[data-k="size"]', card);
+      range.value = t.size;
+      showSize(range, t);
+    } else if (act === 'fit-wrap') {
+      const w = wrapped(t, i, W, H);
+      if (!w) return;
+      Object.assign(t, { text: w.text, x: w.x, y: w.y });
+      $('textarea', card).value = t.text;
+      syncAlign(card, t);
+    }
+    moveInside(t, W, H); // menší nebo zalomený nápis se může vejít, jen když se posune
+    select(i);
+    requestRender();
+    changed();
+    // z klávesnice: tlačítko zmizí s upozorněním, fokus zpátky do textu (na telefonu ne, otevřela by se klávesnice)
+    if (e.detail === 0) $('textarea', card)?.focus({ preventScroll: true });
   } else if (act === 'copy') {
     // kopie pod původní nápis (o jeho výšku), když dole není místo, tak nad něj
     const box = result?.boxes?.[i];

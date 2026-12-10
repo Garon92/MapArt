@@ -206,6 +206,7 @@ button { cursor: pointer; }
 #view[data-view='compare'] { cursor: ew-resize; }
 #overlay .tag-text { fill: #fff; font: 700 11px 'Figtree', system-ui, sans-serif; text-anchor: middle; }
 #overlay .sel { fill: none; stroke: var(--accent-text); stroke-width: 2px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+#overlay .sel.cut { stroke: #e5484d; stroke-dasharray: 3 3; } /* nápis přesahuje mapu, kus se uřízne */
 body.file-over .canvas-wrap, body.file-over .drop { outline: 3px dashed var(--accent); outline-offset: -3px; }
 body.file-over .drop { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
 .info { margin: 8px 2px 0; color: var(--muted); font-size: 13px; }
@@ -320,6 +321,7 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 .symbol-btn:hover { border-color: var(--accent); }
 .symbol-btn svg { display: block; }
 .text-warn { margin-top: 6px; font-weight: 500; }
+.text-fit .row.buttons { margin-top: 6px; }
 .btn.danger { color: #b3261e; margin-left: auto; }
 :root[data-theme='dark'] .btn.danger { color: #ff8a80; }
 .align-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
