@@ -294,13 +294,6 @@
           <button class="btn small" type="button" id="auto-adjust" title="Roztáhne tmavé a světlé tóny fotky, mdlé fotce přidá sytost a zmenšené ostrost">✨ Automaticky</button>
           <button class="btn small" type="button" id="reset-adjust" title="Jas, kontrast, sytost a ostrost na nulu">Výchozí</button>
         </div>
-        <label class="field">Paleta
-          <select id="mode"></select>
-        </label>
-        <label class="field">Bloky
-          <select id="blockset"></select>
-        </label>
-        <p class="hint" id="blockset-hint" hidden></p>
         <div class="field">
           <div class="field-head"><label for="dither">Rozptyl barev</label><button class="link-btn" type="button" id="dither-compare" title="Všechny druhy rozptylu vedle sebe na kousku tvého obrázku">Porovnat</button></div>
           <select id="dither">
@@ -323,7 +316,18 @@
         <label class="field" id="strength-field" for="strength">Síla rozptylu <output data-for="strength" aria-hidden="true"></output>
           <input type="range" id="strength" min="0" max="100" step="1" value="85"></label>
         <p class="hint">Rozptyl skládá chybějící odstíny z teček sousedních barev. Fotkám pomůže, kresbám spíš uškodí, u kresby nebo loga se proto po otevření vypne sám. Nápisy rozptyl nemají nikdy.</p>
-        <p class="hint">Nejtmavší odstín z bloků postavit nejde, do mapy ho ale nástroj zapíše bez problému.</p>
+        <details class="sub" id="build-opts">
+          <summary>Pro stavbu z bloků <span class="count" id="build-opts-state"></span></summary>
+          <p class="hint">Hodí se, když budeš mapu stavět. Na dárek od správce tu nic měnit nemusíš, všechny barvy dají nejvěrnější obrázek.</p>
+          <label class="field">Paleta
+            <select id="mode"></select>
+          </label>
+          <p class="hint">Nejtmavší odstín z bloků postavit nejde, do mapy ho ale nástroj zapíše bez problému. Na stavbu přepni na tři odstíny (schody) nebo jeden (naplocho).</p>
+          <label class="field">Bloky
+            <select id="blockset"></select>
+          </label>
+          <p class="hint" id="blockset-hint" hidden></p>
+        </details>
       </details>
 
       <details open id="texts-section">
@@ -633,8 +637,8 @@
       </ul>
       <h4 id="help-stavba">Stavba v survivalu</h4>
       <ul class="help-tips">
-        <li>Na stavbu z bloků přepni v části Barvy paletu na <em>Tři odstíny</em> (schody) nebo <em>Jeden odstín</em> (naplocho). Nejtmavší odstín z bloků postavit nejde.</li>
-        <li>Volba <em>Bloky</em> pod paletou: <em>Bez drahých bloků</em> vynechá barvy, které jdou postavit jen z bloků z devíti drahých surovin (železo, zlato, diamant, smaragd, lapis, redstone), <em>Jen vlna a koberce</em> nechá jen 16 barev vlny. Platí pro celou mapu, i pro pozadí, ohraničení a nápisy.</li>
+        <li>Na stavbu z bloků otevři v části Barvy řádek <em>Pro stavbu z bloků</em> a přepni paletu na <em>Tři odstíny</em> (schody) nebo <em>Jeden odstín</em> (naplocho). Nejtmavší odstín z bloků postavit nejde. Zavřený řádek ukazuje, co je nastavené.</li>
+        <li>Volba <em>Bloky</em> pod paletou (taky v řádku <em>Pro stavbu z bloků</em>): <em>Bez drahých bloků</em> vynechá barvy, které jdou postavit jen z bloků z devíti drahých surovin (železo, zlato, diamant, smaragd, lapis, redstone), <em>Jen vlna a koberce</em> nechá jen 16 barev vlny. Platí pro celou mapu, i pro pozadí, ohraničení a nápisy.</li>
         <li>Kolik bloků budeš potřebovat, ukáže v části <em>Použité barvy</em> přepínač <em>Bloky na stavbu</em>, ve stacích a shulkerech. U víc map vybereš i jednu mapu, náhled ji orámuje. <em>Kopírovat seznam</em> ho dá do schránky, třeba do zprávy kamarádovi, který pomáhá stavět.</li>
         <li><em>Jak postavit…</em> (v části Stáhnout nebo u seznamu bloků) ukáže, jak mapu postavit z bloků. <em>Postup po dílcích</em> rozdělí mapu na chunky 16 × 16 bloků a u každého bloku ukáže barvu a výšku Y, postavené dílky si odškrtáš (hodí se bez modů i hráčům z Bedrocku na Java serveru). Volba <em>Chunky</em> pod náhledem (klávesa C) ukáže stejné dílky i přes mapu, s čísly při přiblížení a číslem dílku v popisku pod myší. <em>Soubor stavby</em> je celá stavba pro mod Litematica nebo pro příkaz <code>/place</code>. Výšky schodů, vodu i řadu bloků nad mapou spočítá sám, mapa ze stavby vyjde stejně jako náhled.</li>
         <li>Bloky se značkou ⇄ jdou v seznamu vyměnit: po kliknutí nabídne jiné bloky se stejnou barvou na mapě, třeba březová prkna místo písku nebo koberce místo vlny. Volba platí pro všechny mapy v tomhle prohlížeči a projeví se v seznamu, v kopírovaném textu i v souboru stavby. Každý nabízený blok je vyzkoušený na mapě ve hře.</li>

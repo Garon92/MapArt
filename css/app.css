@@ -303,6 +303,12 @@ summary::-webkit-details-marker { display: none; }
 summary::before { content: '▸'; color: var(--muted); transition: transform .15s; }
 details[open] > summary::before { transform: rotate(90deg); }
 summary .count { color: var(--muted); font-weight: 500; }
+/* řádek uvnitř části (Barvy → Pro stavbu z bloků): bez vlastní karty, jen čára nad ním */
+details.sub { margin: 12px 0 0; padding: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
+details.sub[open] { padding-bottom: 0; }
+details.sub > summary { padding: 10px 0 4px; font-size: 14px; font-weight: 650; }
+details.sub > summary .count { font-size: 13px; }
+details.sub.changed > summary .count { color: var(--accent-text); font-weight: 600; }
 .field { display: block; margin: 10px 0 0; font-weight: 600; font-size: 14px; }
 .field output { float: right; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
 .field input[type='text'], .field select, .field textarea { display: block; width: 100%; margin-top: 4px; padding: 7px 10px; border: 1px solid var(--field-line); border-radius: 9px; background: var(--surface); font-weight: 500; }

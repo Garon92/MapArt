@@ -2993,7 +2993,12 @@ function syncPanel() {
     wool: 'Mapa použije jen 16 barev vlny. Postavíš ji z vlny nebo z koberců (ze 2 vln jsou 3 koberce, vybereš je v seznamu Bloky na stavbu).',
   }[state.blockset];
   $('#blockset-hint').hidden = !setHint;
-  $('#blockset-hint').textContent = setHint ? `${setHint} Hodí se, když mapu budeš stavět, na dárek od správce to potřeba není.` : '';
+  $('#blockset-hint').textContent = setHint ?? '';
+  // zavřený řádek Pro stavbu z bloků ukazuje, co je nastavené
+  const modeShort = { all: 'všechny barvy', staircase: 'tři odstíny', flat: 'jeden odstín' }[state.mode];
+  const setShort = { common: 'bez drahých bloků', wool: 'jen vlna' }[state.blockset];
+  $('#build-opts-state').textContent = `(${[modeShort, setShort].filter(Boolean).join(', ')})`;
+  $('#build-opts').classList.toggle('changed', state.mode !== 'all' || state.blockset !== 'all');
   $('#dither').value = state.dither;
   $('#strength-field').hidden = state.dither === 'none';
   $('#bg-none').setAttribute('aria-pressed', String(state.background < 0));
@@ -4355,7 +4360,7 @@ function blockRows() {
   const cols = result.W / MAP, maps = cols * (result.H / MAP), one = blocksMap >= 0;
   const sh = shulkersText(total);
   let hint = `${one ? `Mapa ${blocksMap + 1}: ` : 'Celkem '}${fmtN(total)} bloků, to je ${stacks(total)}${sh ? ` (${sh})` : ''}. ${northNote(one, cols)}`;
-  if (darkest) hint += ` ${fmtN(darkest)} ${plural(darkest, 'bod má', 'body mají', 'bodů má')} nejtmavší odstín, ten postavit nejde: přepni paletu na Tři odstíny.`;
+  if (darkest) hint += ` ${fmtN(darkest)} ${plural(darkest, 'bod má', 'body mají', 'bodů má')} nejtmavší odstín, ten postavit nejde: přepni paletu na Tři odstíny (Barvy → Pro stavbu z bloků) nebo to nabídne tlačítko Jak postavit.`;
   else if (state.mode !== 'flat') hint += ' Odstín dělá výška: blok výš než soused na severu je světlejší, níž tmavší.';
   if (maps > 1 && !one) hint += ` Seznam je za všech ${maps} map dohromady, jednu mapu vybereš nahoře.`;
   if (items.some(({ c }) => blockChoices(c.id).length > 1)) hint += ` Bloky se značkou ⇄ jdou vyměnit za jiné se stejnou barvou, ${TOUCH ? 'klepni' : 'klikni'} na ně.`;
@@ -4450,7 +4455,7 @@ function updateColorList() {
 // sbalené a rozbalené části panelu si prohlížeč pamatuje
 const SECTIONS_KEY = 'mapart-sections';
 const sectionMemory = () => { try { return JSON.parse(localStorage.getItem(SECTIONS_KEY) || '{}'); } catch { return {}; } };
-for (const d of $$('#panel > details[id]')) {
+for (const d of $$('#panel > details[id], #build-opts')) {
   const open = sectionMemory()[d.id];
   if (typeof open === 'boolean') d.open = open;
   d.addEventListener('toggle', () => {
