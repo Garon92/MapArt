@@ -46,6 +46,7 @@ const gradCache = new Map(); // barvy přechodů podle palety a krajních barev
 /** Hodnota bodu v masce přechodu: 1 nahoře až 255 dole (f je poloha 0–1, mimo se ořízne). */
 const gradLevel = (f) => 1 + Math.round(Math.min(1, Math.max(0, f)) * 254);
 const ZOOM_STEPS = [0.125, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32];
+const MAX_TEXTS = 20; // víc nápisů uložení nepřečte (a na mapy se stejně nevejdou)
 const WHITE = 34;   // sníh, nejsvětlejší odstín
 const BLACK = 118;  // černá vlna
 const PAPER = 10;   // písek, světlý odstín
@@ -170,7 +171,7 @@ function sanitize(raw) {
     strength: int(raw.strength, 0, 100, 85),
     exclude: Array.isArray(raw.exclude) ? [...new Set(raw.exclude.filter((b) => paletteByte(b, -1) >= 0))].slice(0, 244) : [],
     recolor: sanitizeRecolor(raw.recolor),
-    texts: Array.isArray(raw.texts) ? raw.texts.slice(0, 20).map(sanitizeText) : [],
+    texts: Array.isArray(raw.texts) ? raw.texts.filter((t) => t && typeof t === 'object').slice(0, MAX_TEXTS).map(sanitizeText) : [],
     paint: sanitizePaint(raw.paint),
     item: {
       name: String(raw.item?.name ?? '').slice(0, 50),
@@ -2136,6 +2137,7 @@ viewCanvas.addEventListener('keydown', (e) => {
     requestRender();
     changed();
     toast(`Nápis „${gone.text.split('\n')[0].slice(0, 24) || 'bez textu'}“ je smazaný.`, { action: { label: 'Vrátit', run: () => {
+      if (!roomForText()) return;
       state.texts.splice(Math.min(i, state.texts.length), 0, gone);
       selected = Math.min(i, state.texts.length - 1);
       renderTextCards();
@@ -3200,6 +3202,18 @@ function syncAlign(card, t) {
 function renderTextCards() {
   $('#texts').replaceChildren(...state.texts.map(textCard));
   syncFit();
+  // nad limit by se nápisy po uložení ztratily: přidat a kopírovat jde, jen dokud je místo
+  const full = state.texts.length >= MAX_TEXTS;
+  $('#add-text').disabled = full;
+  $('#add-text').textContent = full ? `Víc nápisů se nevejde (nejvýš ${MAX_TEXTS})` : '+ Přidat nápis';
+  for (const b of $$('#texts [data-act="copy"]')) b.disabled = full;
+}
+
+/** Je místo na další nápis? Když ne, řekne proč. */
+function roomForText() {
+  if (state.texts.length < MAX_TEXTS) return true;
+  toast(`Víc než ${MAX_TEXTS} nápisů se nevejde. Nejdřív nějaký smaž.`, { error: true });
+  return false;
 }
 
 // ---------- nápis, který se na mapu nevejde ----------
@@ -3445,6 +3459,7 @@ $('#texts').addEventListener('click', (e) => {
     // z klávesnice: tlačítko zmizí s upozorněním, fokus zpátky do textu (na telefonu ne, otevřela by se klávesnice)
     if (e.detail === 0) $('textarea', card)?.focus({ preventScroll: true });
   } else if (act === 'copy') {
+    if (!roomForText()) return;
     // kopie pod původní nápis (o jeho výšku), když dole není místo, tak nad něj
     const box = result?.boxes?.[i];
     const dy = box ? (box.y1 - box.y0 + 4) / result.H : 0.12;
@@ -3467,6 +3482,7 @@ $('#texts').addEventListener('click', (e) => {
 });
 
 $('#add-text').addEventListener('click', () => {
+  if (!roomForText()) return;
   state.texts.push(newText());
   selected = state.texts.length - 1;
   renderTextCards();
@@ -4304,26 +4320,31 @@ async function openProject(file) {
     throw new Error('Soubor není MapArt (.mapart.json).');
   }
   const parsed = parseFile(data);
+  let settings = parsed.project?.settings;
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) settings = null;
+  const src = parsed.project?.source;
+  // obrázek se načte dřív, než se cokoli změní: když se otevření nepovede, rozdělaná mapa zůstane, jak byla
+  let loaded = null, broken = false;
+  if (settings && src?.url) {
+    try { loaded = await loadSource(String(src.url), src.name); } catch { broken = true; settings = null; }
+  }
+  if (!settings) {
+    // jen hotové mapy (bez projektu, nebo je obrázek v něm poškozený): ukázat je jako ostrý obrázek, vyjdou bod po bodu stejně
+    const bytes = joinTiles(parsed.maps, parsed.columns, parsed.rows);
+    const c = document.createElement('canvas');
+    c.width = parsed.columns * MAP; c.height = parsed.rows * MAP;
+    c.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), c.width, c.height), 0, 0);
+    loaded = await loadSource(c.toDataURL('image/png'), 'mapy ze souboru.png');
+  }
   const prev = stash();
   if (prev) {
     await archiveNow();
     setProject(projects.newId());
   }
-  const settings = parsed.project?.settings;
-  const src = parsed.project?.source;
-  if (settings) {
-    if (src?.url) await setSource(String(src.url), src.name);
-    else { source = null; store.del('source'); }
-    setState(sanitize(settings));
-  } else {
-    // jen hotové mapy bez projektu: ukázat je jako ostrý obrázek (vyjdou bod po bodu stejně)
-    const bytes = joinTiles(parsed.maps, parsed.columns, parsed.rows);
-    const c = document.createElement('canvas');
-    c.width = parsed.columns * MAP; c.height = parsed.rows * MAP;
-    c.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), c.width, c.height), 0, 0);
-    await setSource(c.toDataURL('image/png'), 'mapy ze souboru.png');
-    setState({ ...defaults(), columns: parsed.columns, rows: parsed.rows, fit: 'stretch', pixelArt: true, dither: 'none' });
-  }
+  source = loaded;
+  if (source) store.set('source', { url: source.url, name: source.name });
+  else store.del('source');
+  setState(settings ? sanitize(settings) : { ...defaults(), columns: parsed.columns, rows: parsed.rows, fit: 'stretch', pixelArt: true, dither: 'none' });
   state.item = { name: parsed.item.name, nameColor: oneOf(parsed.item.nameColor, Object.keys(TEXT_COLORS), 'gold'), lore: parsed.item.lore.join('\n') };
   state.player = parsed.player ?? '';
   selected = -1;
@@ -4333,7 +4354,8 @@ async function openProject(file) {
   render();
   resetHistory();
   saveNow();
-  toast(`Otevřeno: ${parsed.title || file.name}`, undoAction(prev));
+  const title = parsed.title || file.name;
+  toast(broken ? `Otevřeno: ${title}. Obrázek v souboru je poškozený, ukazuju hotové mapy (nápisy v nich už nejdou upravit).` : `Otevřeno: ${title}`, undoAction(prev));
 }
 
 /**
@@ -4415,15 +4437,17 @@ async function openFile(file) {
     toast(waiting);
     await nextPaint();
   }
+  const json = /\.json$/i.test(file.name) || file.type === 'application/json';
   try {
-    if (/\.json$/i.test(file.name) || file.type === 'application/json') await openProject(file);
+    if (!file.size) throw new Error(`Soubor ${file.name} je prázdný, nic v něm není.`);
+    if (json) await openProject(file);
     else if (file.type && !file.type.startsWith('image/') && !heic) {
       throw new Error('Tohle není obrázek. MapArt otevře obrázek (PNG, JPG, GIF, WebP, SVG) nebo uložený soubor .mapart.json.');
     } else await openImage(file);
   } catch (err) {
     const msg = heic
       ? 'Fotku ve formátu HEIC z iPhonu tenhle prohlížeč neumí otevřít. Ulož ji jako JPG, nebo ji vyber přímo v iPhonu, ten ji převede sám.'
-      : openError(err);
+      : openError(err, json);
     toast(msg, { error: true });
   } finally {
     if ($('#toast').textContent === waiting) $('#toast').classList.remove('show');
@@ -4434,14 +4458,14 @@ async function openFile(file) {
  * Hláška pro chybu při otevírání: vlastní hlášky aplikace (česky) projdou, technické chyby
  * prohlížeče (anglicky, třeba „The operation is insecure.“) se nahradí srozumitelnou radou.
  */
-function openError(err) {
+function openError(err, json = false) {
   if (err?.name === 'SecurityError') return 'Tenhle obrázek prohlížeč nedovolí přečíst (bývá to SVG s vloženým textem nebo stránkou). Ulož ho jako PNG a zkus to znovu.';
   if (err instanceof RangeError || err?.name === 'QuotaExceededError' || /memory|allocat/i.test(err?.message ?? '')) {
     return 'Obrázek je na tohle zařízení moc velký, došla paměť. Zmenši ho a zkus to znovu.';
   }
   if (err instanceof DOMException || err instanceof TypeError || !err?.message) {
     console.error(err);
-    return 'Soubor nejde otevřít. Ulož obrázek jako PNG nebo JPG a zkus to znovu.';
+    return json ? 'Soubor .mapart.json je poškozený, nejde otevřít.' : 'Soubor nejde otevřít. Ulož obrázek jako PNG nebo JPG a zkus to znovu.';
   }
   return err.message;
 }

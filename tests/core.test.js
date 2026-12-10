@@ -112,6 +112,11 @@ test('soubor jde uložit, přečíst a odhalí poškození', () => {
   const r2 = fromBase64(bad.maps[0].colors); r2[0] = 255; bad.maps[0].colors = toBase64(r2); bad.maps[0].crc32 = crc32(r2);
   assert.throws(() => parseFile(bad), /barvu, kterou mapa nemá/);
   assert.throws(() => parseFile({ format: 'jiny' }), /není MapArt/);
+  assert.throws(() => parseFile({ format: 'mapart' }), /poškozený nebo z jiné verze/);
+  assert.throws(() => parseFile({ ...file, version: 99 }), /novější verze/);
+  assert.throws(() => parseFile({ ...file, maps: [null, file.maps[1]] }), /Mapa 1: v souboru chybí/);
+  const bad64 = JSON.parse(JSON.stringify(file)); bad64.maps[0].colors = '!!!***';
+  assert.throws(() => parseFile(bad64), /Mapa 1: (barvy jsou poškozené|má \d+ bodů)/); // Node base64 nevyhazuje, prohlížeč ano
 });
 
 test('náhled: bajt -> RGBA, průhledné body bez alfy', () => {

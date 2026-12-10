@@ -82,7 +82,11 @@ export function parseFile(data) {
   const fail = (msg) => { throw new Error(msg); };
   if (!data || typeof data !== 'object') fail('Soubor není MapArt (.mapart.json).');
   if (data.format !== FORMAT) fail('Soubor není MapArt (.mapart.json).');
-  if (data.version !== VERSION) fail(`Soubor je z jiné verze MapArtu (${data.version}).`);
+  if (data.version !== VERSION) {
+    fail(Number.isInteger(data.version) && data.version > VERSION
+      ? 'Soubor je z novější verze MapArtu. Obnov stránku (F5), ať máš nejnovější, a zkus to znovu.'
+      : 'Soubor je poškozený nebo z jiné verze MapArtu.');
+  }
   const { columns, rows } = data;
   for (const v of [columns, rows]) {
     if (!Number.isInteger(v) || v < 1 || v > MAX_SIDE) fail(`Počet map musí být 1 až ${MAX_SIDE} na šířku i na výšku.`);
@@ -92,6 +96,7 @@ export function parseFile(data) {
   const seen = new Set();
   const maps = data.maps.map((m, i) => {
     const where = `Mapa ${i + 1}`;
+    if (!m || typeof m !== 'object') fail(`${where}: v souboru chybí.`);
     if (!Number.isInteger(m.col) || !Number.isInteger(m.row) || m.col < 0 || m.row < 0 || m.col >= columns || m.row >= rows) {
       fail(`${where}: špatná pozice.`);
     }
@@ -99,7 +104,8 @@ export function parseFile(data) {
     if (seen.has(key)) fail(`${where}: pozice je v souboru dvakrát.`);
     seen.add(key);
     if (typeof m.colors !== 'string') fail(`${where}: chybí barvy.`);
-    const colors = fromBase64(m.colors);
+    let colors;
+    try { colors = fromBase64(m.colors); } catch { fail(`${where}: barvy jsou poškozené.`); }
     if (colors.length !== MAP * MAP) fail(`${where}: má ${colors.length} bodů místo ${MAP * MAP}.`);
     if (crc32(colors) !== m.crc32) fail(`${where}: kontrolní součet nesedí, soubor je poškozený.`);
     for (const b of colors) if (!isValidByte(b)) fail(`${where}: obsahuje barvu, kterou mapa nemá (${b}).`);

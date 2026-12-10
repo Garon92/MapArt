@@ -77,7 +77,8 @@ button { cursor: pointer; }
 
 /* Tlačítka */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 7px 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); font-weight: 600; transition: background .15s, border-color .15s; }
-.btn:hover { background: var(--hover); }
+.btn:hover:not(:disabled) { background: var(--hover); }
+.btn:disabled { opacity: .5; cursor: default; }
 .btn.primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-ink); }
 .btn.primary:hover { background: var(--accent-solid-hover); border-color: var(--accent-solid-hover); }
 .btn.ghost { background: transparent; border-color: transparent; }
@@ -423,12 +424,6 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 @media (max-width: 400px) {
   .brand span { display: none; }
 }
-/* nejužší telefony (320 px): Nový, Otevřít, Stáhnout, nápověda a vzhled se musí vejít, jinak se celá stránka zmenší */
-@media (max-width: 360px) {
-  .top { gap: 6px; padding: 0 8px; }
-  .top-actions .btn { padding: 6px 7px; }
-  .top-actions .icon-btn { width: 32px; }
-}
 @media (max-width: 520px) {
   .top { gap: 8px; }
   .top-actions { gap: 2px; }
@@ -436,6 +431,21 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
   .top-actions .long { display: none; }
   .view-bar { justify-content: center; }
   .seg button { padding: 5px 8px; }
+}
+/* nejužší telefony (320 px): Nový, Otevřít, Stáhnout, nápověda a vzhled se musí vejít, jinak se celá stránka zmenší
+   (až za pravidly pro 520 px, jinak by je ta přebila) */
+@media (max-width: 360px) {
+  .top { gap: 6px; padding: 0 8px; }
+  .top-actions .btn { padding: 6px 7px; }
+  .top-actions .icon-btn { width: 32px; }
+}
+/* složený telefon (280 px): přepínač vzhledu pryč (řídí se systémem), nástroje těsněji */
+@media (max-width: 300px) {
+  .top { gap: 4px; }
+  .top-actions .btn { padding: 6px 6px; }
+  .top-actions .icon-btn { width: 30px; }
+  #theme-toggle { display: none; }
+  .tool-seg button { padding: 6px 6px; }
 }
 .touch-only { display: none; }
 @media (hover: none) and (pointer: coarse) { .help-keys { display: none; } .touch-only { display: list-item; } .mouse-only { display: none; } }
