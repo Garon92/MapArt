@@ -499,7 +499,7 @@ function shownImage() {
 
 // Převod barev je nejpomalejší krok. U velkých obrázků běží ve vlastním vlákně, ať se stránka nesekne,
 // a vždy se počítá jen nejnovější stav (mezistavy při tažení posuvníku se přeskočí).
-const ASYNC_FROM = 4 * MAP * MAP; // od 4 map
+const ASYNC_FROM = 2 * MAP * MAP; // od 2 map (u 3 map na pomalém telefonu se posuvníky ve stránce sekaly)
 let worker = null;
 try {
   worker = new Worker(new URL('./worker.js?v=2', import.meta.url), { type: 'module' });

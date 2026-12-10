@@ -60,7 +60,7 @@ Do zamčené mapy hra nic nedokreslí. Popisek pod názvem v survivalu nikdo nez
 | `js/convert.js` | úpravy obrázku, odstranění pozadí, převod na barvy map, rozptyl, nápisy a dělení na mapy |
 | `js/projects.js` | seznam rozdělaných map v prohlížeči (IndexedDB) |
 | `js/skin.js` | postavička ze skinu: přední pohled na hlavu nebo postavu, hledání skinu podle jména |
-| `js/worker.js` | doostření, úpravy barev a převod barev ve vlastním vlákně, u velkých obrázků se stránka nesekne |
+| `js/worker.js` | doostření, úpravy barev a převod barev ve vlastním vlákně (od 2 map), ať se stránka ani na pomalém telefonu nesekne |
 | `js/paint.js` | vrstva ručních úprav: uložení do běhů, čára a souvislá plocha |
 | `js/format.js` | soubor `.mapart.json`: zápis, kontrola a CRC-32 |
 | `js/pixelfont.js` | pixelové písmo 5 × 7 s českou diakritikou |
