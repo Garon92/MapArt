@@ -140,6 +140,8 @@ let selected = -1;
 let opened = false;     // uživatel už něco otevřel, uložená práce ho nesmí přepsat
 let highlight = -1;     // barva zvýrazněná v náhledu (najetím na seznam barev)
 let listOpen = -1;      // rozbalená barva v seznamu (je zvýrazněná, dokud se nezavře)
+let listAll = false;    // na telefonu ukázané i málo použité barvy
+const LIST_SHORT = 20;  // kolik nejpoužívanějších barev ukáže telefon hned
 let finding = false;    // „Najít v obrázku“: klepnutí do náhledu otevře barvu v seznamu
 let findTap = null;     // kde začalo klepnutí při hledání (posunutý prst se nepočítá)
 let listMode = 'colors';
@@ -189,9 +191,9 @@ function sanitize(raw) {
     cutout: raw.cutout === true,
     cutoutTol: int(raw.cutoutTol, 1, 100, 30),
     brightness: int(raw.brightness, -100, 100, 0),
-    sharpen: int(raw.sharpen, 0, 100, 0),
     contrast: int(raw.contrast, -100, 100, 0),
     saturation: int(raw.saturation, -100, 100, 0),
+    sharpen: int(raw.sharpen, 0, 100, 0),
     mode: oneOf(raw.mode, Object.keys(PALETTE_MODES), 'all'),
     blockset: oneOf(raw.blockset, Object.keys(BLOCK_SETS), 'all'),
     maxIds: MAX_IDS.includes(raw.maxIds) ? raw.maxIds : 0,
@@ -2286,22 +2288,37 @@ viewCanvas.addEventListener('dblclick', (e) => {
 
 // ---------- nástroje kreslení ----------
 let lastPaintTool = 'pencil';
-const shapeTips = new Set();
+const toolTips = new Set();
+
+/** Poprvé napoví, jak nástroj funguje; bez popisků v liště (telefon) i u nástrojů, které jinak mají titulek. */
+function toolTip(t) {
+  const tap = TOUCH ? 'klepni' : 'klikni';
+  if (SHAPE_TOOLS.includes(t)) {
+    const how = TOUCH ? 'táhni prstem' : 'táhni myší';
+    const fill = shapeFilled ? `Kreslí se plný, ${TOUCH ? 'klepnutím' : 'kliknutím'} na nástroj znovu jen obrys.` : `${TOUCH ? 'Klepni' : 'Klikni'} na nástroj znovu a bude rovnou plný.`;
+    return {
+      line: `Čára: ${how} od začátku ke konci${TOUCH ? '' : ', se Shiftem vodorovně, svisle nebo šikmo'}.`,
+      rect: `Obdélník: ${how} od rohu k rohu${TOUCH ? '' : ', se Shiftem čtverec'}. ${fill}`,
+      ellipse: `Kruh: ${how} od rohu k rohu${TOUCH ? '' : ', se Shiftem přesný kruh'}. ${fill}`,
+    }[t];
+  }
+  if ($('.tool-seg button span').offsetWidth) return ''; // popisky jsou vidět
+  return {
+    pencil: `Tužka: ${TOUCH ? 'kresli prstem po bodech' : 'kresli po bodech, se Shiftem rovné čáry'}. Barvu a velikost štětce vybereš v liště u nástrojů.`,
+    eraser: `Guma: přejeď ${TOUCH ? 'prstem ' : ''}přes nakreslené body a vrátí se obrázek, co byl pod nimi.`,
+    fill: `Výplň: ${tap} do plochy a celá souvislá plocha té barvy dostane barvu tužky.`,
+    picker: `Kapátko: ${tap} na barvu v náhledu a tužka ji převezme.`,
+  }[t] ?? '';
+}
 
 function setTool(t) {
   if (t !== 'move') setFinding(false);
   placing = false; // držená nálepka se po přepnutí nástroje nedá
   tool = t;
   if (COLOR_TOOLS.includes(t)) lastPaintTool = t;
-  if (SHAPE_TOOLS.includes(t) && !shapeTips.has(t)) {
-    shapeTips.add(t); // poprvé napoví, jak se tvar kreslí
-    const how = TOUCH ? 'táhni prstem' : 'táhni myší';
-    const fill = shapeFilled ? `Kreslí se plný, ${TOUCH ? 'klepnutím' : 'kliknutím'} na nástroj znovu jen obrys.` : `${TOUCH ? 'Klepni' : 'Klikni'} na nástroj znovu a bude rovnou plný.`;
-    toast({
-      line: `Čára: ${how} od začátku ke konci${TOUCH ? '' : ', se Shiftem vodorovně, svisle nebo šikmo'}.`,
-      rect: `Obdélník: ${how} od rohu k rohu${TOUCH ? '' : ', se Shiftem čtverec'}. ${fill}`,
-      ellipse: `Kruh: ${how} od rohu k rohu${TOUCH ? '' : ', se Shiftem přesný kruh'}. ${fill}`,
-    }[t]);
+  if (!toolTips.has(t)) {
+    const tip = toolTip(t);
+    if (tip) { toolTips.add(t); toast(tip); }
   }
   if (t !== 'move' && (view === 'original' || view === 'compare')) setView('result');
   if (t !== 'move' && selected >= 0) select(-1);
@@ -2496,7 +2513,7 @@ $('#paint-clear').addEventListener('click', () => {
   requestRender();
   changed();
   updatePaintUi();
-  toast('Kreslení je smazané. Vrátíš ho tlačítkem Zpět (Ctrl+Z).');
+  toast(`Kreslení je smazané. Vrátíš ho tlačítkem Zpět${TOUCH ? ' ↶' : ` (${MAC ? '⌘Z' : 'Ctrl+Z'})`}.`);
 });
 
 viewCanvas.addEventListener('keydown', (e) => {
@@ -2834,6 +2851,9 @@ function restore(s) {
   syncPanel();
   render();
   scheduleSave();
+  // sanitize vrací klíče v pevném pořadí, uložený řetězec je mohl mít jinak (nový nápis, výchozí stav):
+  // srovnává se s obnoveným stavem, jinak by další commit vzal obnovení za změnu a smazal Znovu
+  snap = snapshot();
 }
 
 function undo() {
@@ -4266,6 +4286,19 @@ function blockNote(name) {
 const recolorOf = (byte) => state.recolor.find(([from]) => from === byte)?.[1];
 const colorName = (byte) => { const c = colorOfByte(byte); return `${c.name}, ${SHADE_NAMES[c.shade]}`; };
 
+/** Tlačítko pod zkráceným seznamem barev. */
+function moreRow(n) {
+  const li = document.createElement('li');
+  li.className = 'list-more';
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'btn small';
+  b.dataset.listMore = '';
+  b.textContent = `${n === 1 ? 'Ukázat ještě 1 barvu' : n < 5 ? `Ukázat další ${n} barvy` : `Ukázat dalších ${n} barev`} (méně použité)`;
+  li.append(b);
+  return li;
+}
+
 function colorRow(byte, n, left = n) {
   const c = colorOfByte(byte);
   const off = state.exclude.includes(byte);
@@ -4587,7 +4620,17 @@ function updateColorList() {
   rows.sort((a, b) => b[1] - a[1]);
   for (const b of ex) if (!rows.some(([x]) => x === b)) rows.push([b, 0]);
   if (listOpen >= 0 && !rows.some(([b]) => b === listOpen)) listOpen = -1;
-  list.replaceChildren(...rows.map(([byte, n]) => colorRow(byte, n, result.counts.get(byte) ?? 0)));
+  // telefon nemá u seznamu vlastní posuvník a stovka barev by stránku natáhla na metry: nejdřív jen ty
+  // nejpoužívanější, otevřená, vyřazené a nahrazené barvy jsou vidět vždy
+  let shown = rows;
+  if (TOUCH && !listAll && rows.length > LIST_SHORT + 10) {
+    const keep = new Set([listOpen, Number(focused ?? -1), ...ex, ...rc.map(([b]) => b)]);
+    shown = rows.filter(([b], i) => i < LIST_SHORT || keep.has(b));
+  }
+  const moreFocused = active?.hasAttribute('data-list-more');
+  list.replaceChildren(...shown.map(([byte, n]) => colorRow(byte, n, result.counts.get(byte) ?? 0)));
+  if (shown.length < rows.length) list.append(moreRow(rows.length - shown.length));
+  if (moreFocused) $('[data-list-more]', list)?.focus();
   if (focused && (active.dataset.byte || focusedAct)) {
     const li = $(`[data-byte="${focused}"]`, list)?.closest('li');
     if (li) ((focusedAct && $(`[data-color-act="${focusedAct}"]`, li)) || $('[data-byte]', li)).focus();
@@ -4617,6 +4660,12 @@ $$('[data-list]').forEach((b) => b.addEventListener('click', () => {
   updateColorList();
 }));
 $('#color-list').addEventListener('click', (e) => {
+  if (e.target.closest('[data-list-more]')) {
+    listAll = true;
+    updateColorList();
+    $$('#color-list [data-byte]')[LIST_SHORT]?.focus({ preventScroll: true }); // první z nově ukázaných
+    return;
+  }
   const pick = e.target.closest('[data-block-pick]');
   if (pick) {
     setBlock(blocksOpen, pick.dataset.blockPick);
@@ -5163,7 +5212,7 @@ function guideShow() {
     return li;
   }));
   $('#guide-help').textContent = 'Sever je nahoře, stejně jako na mapě. Číslo v políčku je výška (Y), ve které má blok ležet. '
-    + 'Kliknutím na políčko ukážeš celý sloupec i s tím, co patří pod blok, kliknutím na blok v seznamu zvýrazníš, kam ho položit. '
+    + `${TOUCH ? 'Klepnutím' : 'Kliknutím'} na políčko ukážeš celý sloupec i s tím, co patří pod blok, ${TOUCH ? 'klepnutím' : 'kliknutím'} na blok v seznamu zvýrazníš, kam ho položit. `
     + 'V přehledu jsou postavené dílky zelené, oranžové se od označení změnily. '
     + `Souřadnice ve hře ukáže F3 (na Bedrocku Zobrazit souřadnice), hranice chunků F3 + G. Platí pro místo zadané v okně Jak postavit (X ${minus(g.base.x)}, Y ${minus(g.base.y)}, Z ${minus(g.base.z)}).`;
   guideCell();
@@ -5475,7 +5524,7 @@ $('#copy-png').addEventListener('click', async () => {
   if (!result) return;
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob() })]);
-    toast(`Obrázek je ve schránce. Vlož ho třeba do zprávy (${MAC ? '⌘V' : 'Ctrl+V'}).`);
+    toast(`Obrázek je ve schránce. Vlož ho třeba do zprávy${TOUCH ? '' : ` (${MAC ? '⌘V' : 'Ctrl+V'})`}.`);
   } catch {
     toast('Do schránky to nešlo. Stáhni obrázek jako PNG.', { error: true });
   }
@@ -6099,7 +6148,10 @@ $$('#skin-dialog [data-close]').forEach((b) => b.addEventListener('click', () =>
 
 // ---------- nápověda ----------
 const MAC = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || navigator.platform || '');
-if (MAC) $$('kbd[data-mod]').forEach((k) => { k.textContent = '⌘'; });
+if (MAC) {
+  $$('[data-mod]').forEach((k) => { k.textContent = '⌘'; });
+  $$('[title*="Ctrl+"]').forEach((el) => { el.title = el.title.replaceAll('Ctrl+Shift+', '⇧⌘').replaceAll('Ctrl+', '⌘'); });
+}
 if (MAC) $$('kbd[data-del]').forEach((k) => { k.textContent = '⌫'; k.title = 'Delete'; });
 if (MAC) $$('kbd[data-alt]').forEach((k) => { k.textContent = '⌥'; k.title = 'Option'; });
 function openHelp() {
