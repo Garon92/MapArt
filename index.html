@@ -171,7 +171,7 @@
             <button type="button" data-view="result" aria-pressed="true" title="Mapa (klávesa 1)">Mapa</button>
             <button type="button" data-view="frames" aria-pressed="false" title="Na zdi (klávesa 2)">Na zdi</button>
             <button type="button" data-view="original" aria-pressed="false" title="Předloha (klávesa 3)">Předloha</button>
-            <button type="button" data-view="compare" aria-pressed="false" title="Vlevo předloha, vpravo mapa, čára jde posouvat (klávesa 4)">Porovnat</button>
+            <button type="button" data-view="compare" aria-pressed="false" title="Předloha a mapa vedle sebe, nebo přes sebe s posuvnou čárou (klávesa 4)">Porovnat</button>
           </div>
           <div class="history">
             <button class="icon-btn" type="button" id="undo" aria-label="Zpět" title="Zpět (Ctrl+Z)" disabled>↶</button>
@@ -216,6 +216,7 @@
           <button class="btn small ghost" type="button" id="paint-clear" hidden>Smazat kreslení</button>
           <label class="frames-opt" id="wall-opt" hidden title="Na jaké zdi budou mapy viset: jedna kostka zdi je jedna mapa">Zeď <select class="mini-select" id="wall-kind"></select></label>
           <label class="frames-opt" id="frames-opt" hidden title="Průhlednými body prosvitne v obyčejném rámečku jeho pozadí, v neviditelném zeď"><input type="checkbox" id="invisible-frames"> Neviditelné rámečky</label>
+          <label class="frames-opt" id="side-opt" hidden title="Předloha a mapa vedle sebe (na úzké obrazovce pod sebou). Vypnuté: přes sebe s posuvnou čárou"><input type="checkbox" id="side-by-side"> Vedle sebe</label>
           <label class="frames-opt" id="chunks-opt" hidden title="Hranice chunků 16 × 16 bloků, očíslované stejně jako dílky v návodu Jak postavit… (klávesa C)"><input type="checkbox" id="show-chunks"> Chunky</label>
         </div>
       </div>
@@ -259,6 +260,16 @@
           <button class="btn small" type="button" id="image-btn">Vybrat jiný obrázek</button>
           <button class="btn small" type="button" id="collage-btn" title="Víc fotek do mřížky, každá na své mapy">Koláž z fotek</button>
           <button class="btn small" type="button" data-skin>Postavička hráče</button>
+        </div>
+        <div class="field" id="preset-field">
+          <span id="preset-label">Druh obrázku</span>
+          <div class="seg preset-seg" role="group" aria-labelledby="preset-label">
+            <button type="button" data-preset="photo" aria-pressed="false" title="Barvy, které mapa nemá, složí z teček. Nejvěrnější pro fotky">Fotka</button>
+            <button type="button" data-preset="drawing" aria-pressed="false" title="Plochy čisté, tečky jen v přechodech, kde by jinak vznikly pruhy">Kresba</button>
+            <button type="button" data-preset="logo" aria-pressed="false" title="Žádné tečky, každá plocha jednou barvou">Logo</button>
+            <button type="button" data-preset="pixel" aria-pressed="false" title="Ostré pixely bez vyhlazení a bez teček, na malé obrázky a skiny">Pixel art</button>
+          </div>
+          <p class="hint" id="preset-hint" aria-live="polite"></p>
         </div>
         <div id="crop-controls">
           <label class="field">Přizpůsobení
@@ -304,6 +315,10 @@
         <div class="field">
           <div class="field-head"><label for="dither">Rozptyl barev</label><button class="link-btn" type="button" id="dither-compare" title="Všechny druhy rozptylu vedle sebe na kousku tvého obrázku">Porovnat</button></div>
           <select id="dither">
+            <optgroup label="Čisté plochy">
+              <option value="smart">Kresba (tečky jen proti pruhům)</option>
+              <option value="clean">Logo (žádné tečky)</option>
+            </optgroup>
             <optgroup label="Tečky podle chyby">
               <option value="floyd">Jemný (Floyd–Steinberg)</option>
               <option value="jjn">Hladký, na fotky (Jarvis–Judice–Ninke)</option>
@@ -317,12 +332,12 @@
               <option value="bayer">Mřížka 4 × 4</option>
               <option value="bayer8">Mřížka 8 × 8</option>
             </optgroup>
-            <option value="none">Žádný, ploché barvy</option>
+            <option value="none">Žádný, bod po bodu (pixel art)</option>
           </select>
         </div>
         <label class="field" id="strength-field" for="strength">Síla rozptylu <output data-for="strength" aria-hidden="true"></output>
           <input type="range" id="strength" min="0" max="100" step="1" value="85"></label>
-        <p class="hint">Rozptyl skládá chybějící odstíny z teček sousedních barev. Fotkám pomůže, kresbám spíš uškodí, u kresby nebo loga se proto po otevření vypne sám. Nápisy rozptyl nemají nikdy.</p>
+        <p class="hint">Rozptyl skládá chybějící odstíny z teček sousedních barev. Fotkám pomůže, kresbám spíš uškodí. <em>Kresba</em> nechá plochy čisté a tečky dá jen do plynulých přechodů, kde by jinak vznikly pruhy. <em>Logo</em> nemá tečky žádné. Nápisy rozptyl nemají nikdy.</p>
         <details class="sub" id="build-opts">
           <summary>Pro stavbu z bloků <span class="count" id="build-opts-state"></span></summary>
           <p class="hint">Hodí se, když budeš mapu stavět. Na dárek od správce tu nic měnit nemusíš, všechny barvy dají nejvěrnější obrázek.</p>
@@ -671,7 +686,8 @@
       <h4 id="help-barvy">Barvy</h4>
       <ul class="help-tips">
         <li>Mdlou fotku doladí tlačítko <em>Automaticky</em> v části Barvy. Jak moc se mapa liší od předlohy, ukáže náhled <em>Porovnat</em>.</li>
-        <li>Rozptyl barev pomáhá fotkám. Kresbám, pixel artu a nápisům spíš škodí. Kresbu nebo logo aplikace pozná a rozptyl jim vypne sama.</li>
+        <li><em>Druh obrázku</em> v části Obrázek nastaví převod jedním klepnutím: <em>Fotka</em> skládá chybějící barvy z teček, <em>Kresba</em> nechá plochy čisté a tečky dá jen do přechodů, kde by jinak vznikly pruhy, <em>Logo</em> nemá tečky žádné a <em>Pixel art</em> má ostré pixely. Aplikace druh odhadne sama, jestli nesedí, klepni na jiný a porovnej.</li>
+        <li>Náhled <em>Porovnat</em> ukáže předlohu a mapu vedle sebe (na telefonu pod sebou). Bez zaškrtnutí <em>Vedle sebe</em> jsou přes sebe s posuvnou čárou.</li>
         <li>Který rozptyl vybrat, ukáže tlačítko <em>Porovnat</em>: stejný kousek obrázku se všemi druhy vedle sebe.</li>
         <li>Barva, která v obrázku nesedí? Najdi ji v části <em>Použité barvy</em> (tlačítko <em>Najít v obrázku</em> ji najde kliknutím přímo do obrázku) a po kliknutí ji vyřaď (obrázek si najde nejbližší jinou), nebo ji nahraď barvou, kterou vybereš, třeba modrou oblohu za tyrkysovou.</li>
       </ul>

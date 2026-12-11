@@ -1186,9 +1186,33 @@ function alignWall() {
 }
 
 let split = 0.5; // porovnání: kde je dělicí čára (0 = vlevo, 1 = vpravo)
+// porovnání vedle sebe (výchozí), nebo přes sebe s posuvnou čárou
+let sideBySide = (() => { try { return localStorage.getItem('mapart:side') !== '0'; } catch { return true; } })();
+let side = null; // { W, H, ox, oy }: rozměry obou obrázků vedle sebe a kde začíná mapa; null = jeden obrázek
+
+// telefon na výšku: obrázky pod sebou, každý přes celou šířku (náhled se na to prodlouží, viz .stacked)
+const portraitPhone = matchMedia('(max-width: 900px) and (orientation: portrait)');
+
+/** Porovnání vedle sebe: předloha a mapa vedle sebe, nebo pod sebou, podle toho, co se do okna vejde větší. */
+function sideLayout() {
+  if (view !== 'compare' || !sideBySide || !result) return null;
+  const { W, H } = result;
+  const gap = Math.max(2, Math.round(Math.min(W, H) / 24));
+  const across = !portraitPhone.matches && fitScale(2 * W + gap, H) >= fitScale(W, 2 * H + gap);
+  return across ? { W: 2 * W + gap, H, ox: W + gap, oy: 0 } : { W, H: 2 * H + gap, ox: 0, oy: H + gap };
+}
 
 function viewPixels() {
   if (view === 'original') return result.orig;
+  if (side) {
+    const { W, H } = result;
+    const out = new Uint8ClampedArray(side.W * side.H * 4); // mezera mezi obrázky zůstane průhledná
+    for (let y = 0; y < H; y++) {
+      out.set(result.orig.subarray(y * W * 4, (y + 1) * W * 4), y * side.W * 4);
+      out.set(result.rgba.subarray(y * W * 4, (y + 1) * W * 4), ((y + side.oy) * side.W + side.ox) * 4);
+    }
+    return out;
+  }
   if (view === 'compare') {
     const { W, H } = result;
     const out = result.rgba.slice();
@@ -1228,8 +1252,11 @@ function highlighted() {
 
 function drawView() {
   if (!result) return;
-  const { W, H } = result;
+  side = sideLayout();
+  const { W, H } = side ?? result;
   if (viewCanvas.width !== W || viewCanvas.height !== H) { viewCanvas.width = W; viewCanvas.height = H; }
+  viewCanvas.classList.toggle('side', Boolean(side));
+  wrap.classList.toggle('stacked', Boolean(side?.oy));
   vctx.putImageData(new ImageData(viewPixels(), W, H), 0, 0);
   layoutView();
   queuePeek();
@@ -1431,7 +1458,7 @@ function drawPeek() {
 
 function layoutView() {
   if (!result) return;
-  const { W, H } = result;
+  const { W, H } = side ?? result; // vedle sebe: oba obrázky dohromady
   if (autoView) viewScale = fitScale(W, H);
   const cw = Math.round(W * viewScale), ch = Math.round(H * viewScale);
   viewCanvas.style.width = `${cw}px`;
@@ -1442,9 +1469,10 @@ function layoutView() {
   if (view === 'frames') alignWall();
   let shown = 0;
   for (const n of result.counts.values()) shown += n;
-  $('#frames-opt').hidden = view !== 'frames' || shown === W * H; // přepínač jen když má mapa průhledná místa
+  $('#frames-opt').hidden = view !== 'frames' || shown === result.W * result.H; // přepínač jen když má mapa průhledná místa
   $('#wall-opt').hidden = view !== 'frames';
   $('#chunks-opt').hidden = view !== 'result';
+  $('#side-opt').hidden = view !== 'compare';
   $('#zoom-label').textContent = (autoView ? 'auto · ' : '') + fmtScale(viewScale);
   drawOverlay(cw, ch);
 }
@@ -1453,7 +1481,7 @@ function drawOverlay(cw, ch) {
   const svg = $('#overlay');
   svg.setAttribute('width', cw);
   svg.setAttribute('height', ch);
-  svg.setAttribute('viewBox', `0 0 ${result.W} ${result.H}`);
+  svg.setAttribute('viewBox', `0 0 ${(side ?? result).W} ${(side ?? result).H}`);
   const parts = [];
   const k = 1 / viewScale;
   const many = state.columns * state.rows > 1;
@@ -1480,7 +1508,14 @@ function drawOverlay(cw, ch) {
     const rect = `x="${c * MAP + i}" y="${r * MAP + i}" width="${MAP - 2 * i}" height="${MAP - 2 * i}"`;
     parts.push(`<rect class="tile-on-b" ${rect}/><rect class="tile-on" ${rect}/>`);
   }
-  if (view === 'compare') {
+  if (side) {
+    // vedle sebe: popisek v levém horním rohu každého obrázku
+    const tag = (text, x, y) => {
+      const w = text.length * 7 + 14;
+      return `<g transform="translate(${x + 6 * k} ${y + 6 * k}) scale(${k})"><rect class="tag" width="${w}" height="19" rx="5"/><text class="tag-text" x="${w / 2}" y="13.5">${text}</text></g>`;
+    };
+    if (result.W * viewScale > 90) parts.push(tag('Předloha', 0, 0), tag('Mapa', side.ox, side.oy));
+  } else if (view === 'compare') {
     const x = Math.round(split * result.W);
     parts.push(`<line class="split-b" x1="${x}" y1="0" x2="${x}" y2="${result.H}"/><line class="split-w" x1="${x}" y1="0" x2="${x}" y2="${result.H}"/>`);
     parts.push(`<g transform="translate(${x} ${result.H / 2}) scale(${k})"><circle class="split-knob" r="13"/><path class="split-arrows" d="M-4 -4.5-8.5 0-4 4.5M4 -4.5 8.5 0 4 4.5"/></g>`);
@@ -1544,6 +1579,13 @@ function setChunks(on) {
 }
 $('#show-chunks').checked = showChunks;
 $('#show-chunks').addEventListener('change', (e) => setChunks(e.target.checked));
+$('#side-by-side').checked = sideBySide;
+$('#side-by-side').addEventListener('change', (e) => {
+  sideBySide = e.target.checked;
+  try { localStorage.setItem('mapart:side', sideBySide ? '1' : '0'); } catch { /* bez úložiště jen do zavření */ }
+  autoView = true; // jiný tvar náhledu: znovu přizpůsobit oknu
+  drawView();
+});
 
 /** Tlačítko Zrcadlo a osa přes náhled, ať je vidět, podle čeho se kresba zrcadlí. */
 function updateMirror() {
@@ -1646,6 +1688,11 @@ function hoverInfo(e) {
 // ---------- tažení, kolečko, šipky ----------
 function toPx(e) {
   const r = viewCanvas.getBoundingClientRect();
+  if (side) {
+    // vedle sebe: bod předlohy i mapy patří ke stejnému bodu mapy
+    const x = ((e.clientX - r.left) / r.width) * side.W, y = ((e.clientY - r.top) / r.height) * side.H;
+    return x >= side.ox && y >= side.oy ? { x: x - side.ox, y: y - side.oy } : { x, y };
+  }
   return { x: ((e.clientX - r.left) / r.width) * result.W, y: ((e.clientY - r.top) / r.height) * result.H };
 }
 
@@ -2067,6 +2114,12 @@ viewCanvas.addEventListener('pointerdown', (e) => {
     // barva se vezme až po puštění (klik), ať dva prsty nebo posunutí nic nevyberou
     e.preventDefault();
     findTap = pointers.size === 1 ? { x: e.clientX, y: e.clientY } : null;
+    return;
+  }
+  if (side) {
+    // vedle sebe: tažením se posouvá přiblížený pohled, obrázek ani nápisy se tu nehýbou
+    pan = { sx: e.clientX, sy: e.clientY, left: wrap.scrollLeft, top: wrap.scrollTop };
+    viewCanvas.classList.add('dragging');
     return;
   }
   if (view === 'compare') {
@@ -2560,7 +2613,7 @@ viewCanvas.addEventListener('keydown', (e) => {
     return;
   }
   const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-  if (!d || !result) return;
+  if (!d || !result || side) return; // vedle sebe se nic neposouvá, šipky rolují pohled
   e.preventDefault();
   if (view === 'compare') {
     split = Math.min(1, Math.max(0, split + d[0] * (e.shiftKey ? 0.1 : 0.02)));
@@ -2603,7 +2656,12 @@ function setViewZoom(dir) {
 $('#zoom-in').addEventListener('click', () => setViewZoom(1));
 $('#zoom-out').addEventListener('click', () => setViewZoom(-1));
 $('#zoom-label').addEventListener('click', () => { autoView = true; layoutView(); });
-new ResizeObserver(() => { if (autoView) layoutView(); else if (view === 'frames' && result) alignWall(); }).observe(wrap);
+new ResizeObserver(() => {
+  // vedle sebe: na úzkém okně se obrázky dají pod sebe, na širokém vedle sebe
+  if (side && sideLayout()?.ox !== side.ox) drawView();
+  else if (autoView) layoutView();
+  else if (view === 'frames' && result) alignWall();
+}).observe(wrap);
 
 // ---------- historie (zpět / znovu) ----------
 // Krok historie je stav jako text a obrázek, který k němu patří: Zpět vrátí i vyměněný obrázek.
@@ -3190,7 +3248,8 @@ function syncPanel() {
   $('#build-opts').classList.toggle('changed', state.mode !== 'all' || state.blockset !== 'all' || state.maxIds > 0);
   updateLimitHint();
   $('#dither').value = state.dither;
-  $('#strength-field').hidden = state.dither === 'none';
+  $('#strength-field').hidden = !DOTTED(state.dither);
+  syncPreset();
   $('#bg-none').setAttribute('aria-pressed', String(state.background < 0));
   $('#bg-color').setAttribute('aria-pressed', String(state.background >= 0));
   const bgGrad = state.background >= 0 && state.background2 >= 0;
@@ -3201,6 +3260,7 @@ function syncPanel() {
   $('#border-swatch').style.background = rgbCss(inMode(state.borderColor));
   $('#border-color').hidden = !state.borderWidth;
   $('#crop-controls').hidden = !source;
+  $('#preset-field').hidden = !source; // druh obrázku mění jen převod obrázku, nápisy ne
   $('#dither-compare').hidden = !source; // bez obrázku rozptyl nemá na co působit
   $('#image-btn').textContent = source ? 'Vybrat jiný obrázek' : 'Přidat obrázek';
   $('#source-name').textContent = source ? source.name : 'Bez obrázku, jen pozadí a nápisy.';
@@ -3275,7 +3335,7 @@ $('#center').addEventListener('click', () => {
   requestRender();
   changed();
 });
-$('#pixel-art').addEventListener('change', (e) => { state.pixelArt = e.target.checked; requestRender(); changed(); });
+$('#pixel-art').addEventListener('change', (e) => { state.pixelArt = e.target.checked; syncPreset(); requestRender(); changed(); });
 $('#cutout').addEventListener('change', (e) => {
   state.cutout = e.target.checked;
   $('#cutout-opts').hidden = !state.cutout;
@@ -3378,10 +3438,40 @@ $('#blockset').addEventListener('change', (e) => { state.blockset = e.target.val
 $('#maxblocks').addEventListener('change', (e) => { state.maxIds = Number(e.target.value); syncPanel(); requestRender(); changed(); });
 $('#dither').addEventListener('change', (e) => {
   state.dither = e.target.value;
-  $('#strength-field').hidden = state.dither === 'none';
+  $('#strength-field').hidden = !DOTTED(state.dither);
+  syncPreset();
   requestRender();
   changed();
 });
+
+// ---------- druh obrázku: hotová nastavení převodu jedním klepnutím ----------
+// Každý obrázek chce jiný převod (fotka tečky, kresba čisté plochy, pixel art bod po bodu),
+// tlačítka v části Obrázek je přepnou bez hledání v rozptylu. Síla teček je jen doladění druhu.
+const PRESETS = {
+  photo: { dither: 'floyd', pixelArt: false, hint: 'Barvy, které mapa nemá, se složí z teček. Nejvěrnější pro fotky.' },
+  drawing: { dither: 'smart', pixelArt: false, hint: 'Plochy zůstanou čisté, tečky jen v plynulých přechodech, kde by jinak vznikly pruhy.' },
+  logo: { dither: 'clean', pixelArt: false, hint: 'Žádné tečky, každá plocha jednou barvou. Plynulé přechody budou stupňovité.' },
+  pixel: { dither: 'none', pixelArt: true, hint: 'Bod obrázku je bod mapy: ostré pixely bez teček. Na malé obrázky a skiny.' },
+};
+/** Rozptyl, u kterého má smysl síla teček. */
+function DOTTED(d) { return d !== 'none' && d !== 'clean'; }
+const presetOf = (st) => Object.keys(PRESETS).find((k) => PRESETS[k].dither === st.dither && PRESETS[k].pixelArt === st.pixelArt) ?? '';
+function syncPreset() {
+  const cur = presetOf(state);
+  $$('[data-preset]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.preset === cur)));
+  const name = ditherLabel($('#dither').selectedOptions[0]?.textContent.trim() ?? '')[0];
+  $('#preset-hint').textContent = cur ? PRESETS[cur].hint : `Vlastní nastavení: rozptyl „${name}“${state.pixelArt ? ' a ostré pixely' : ''}.`;
+}
+function applyPreset(k) {
+  if (presetOf(state) === k) return;
+  state.dither = PRESETS[k].dither;
+  state.pixelArt = PRESETS[k].pixelArt;
+  state.strength = defaults().strength; // hotový druh = i výchozí síla teček
+  syncPanel();
+  requestRender();
+  changed();
+}
+$$('[data-preset]').forEach((b) => b.addEventListener('click', () => applyPreset(b.dataset.preset)));
 
 $('#bg-none').addEventListener('click', () => { state.background = -1; state.background2 = -1; syncPanel(); requestRender(); changed(); });
 $('#bg-color').addEventListener('click', () => {
@@ -6044,11 +6134,14 @@ async function openImage(file, { grid = null, message = '' } = {}) {
   const small = Math.max(source.w, source.h) <= 160;
   const look = imageLook(source);
   const flat = !small && look.flat;
-  state.pixelArt = small;
-  // rozptyl: kresbě a logu dělá tečky v plochách, fotce bez něj vzniknou pruhy
-  const ditherOn = !small && !flat && state.dither === 'none';
-  if (small || flat) state.dither = 'none';
-  else if (ditherOn) state.dither = defaults().dither;
+  // druh obrázku: malý = pixel art, málo barev = kresba (logu zůstane logo), jinak fotka.
+  // Fotku od barevné kresby s přechody spolehlivě poznat nejde, proto hláška nabídne Kresbu.
+  // Vlastní rozptyl (třeba Atkinson) zůstane, když se k obrázku hodí.
+  const was = presetOf(state);
+  const custom = !was && DOTTED(state.dither) && state.dither !== 'smart'; // vybraný rozptyl s tečkami mimo druhy
+  const kind = small ? 'pixel' : flat ? (was === 'logo' ? 'logo' : 'drawing') : custom ? '' : 'photo';
+  if (kind) { state.dither = PRESETS[kind].dither; state.pixelArt = PRESETS[kind].pixelArt; }
+  else state.pixelArt = false;
   autoView = true;
   showEditor();
   syncPanel();
@@ -6056,13 +6149,25 @@ async function openImage(file, { grid = null, message = '' } = {}) {
   // v rozdělané mapě je výměna obrázku krok v historii: Zpět vrátí předchozí obrázek i s kresbou
   if (prev) commit(); else resetHistory();
   saveNow();
-  const note = look.empty ? 'Je celý průhledný, na mapách z něj nic nebude.'
-    : small ? 'Je malý, zapnul jsem ostré pixely a vypnul rozptyl barev.'
-    : flat ? 'Vypadá jako kresba nebo logo, vypnul jsem rozptyl barev.'
-      : ditherOn ? 'Vypadá jako fotka, zapnul jsem rozptyl barev.' : '';
+  // hláška vždy řekne, jaký druh se vybral: když nesedí, dítě ví, co přepnout
+  const NAMES = { photo: 'Fotka', drawing: 'Kresba', logo: 'Logo', pixel: 'Pixel art' };
+  const note = look.empty ? 'je celý průhledný, na mapách z něj nic nebude'
+    : kind === 'pixel' ? 'je malý, vybral jsem druh Pixel art (ostré pixely, bez teček)'
+    : kind === 'photo' ? 'vypadá jako fotka, vybral jsem druh Fotka'
+    : kind ? `vypadá jako kresba nebo logo, vybral jsem druh ${NAMES[kind]}` : '';
+  // kresbu s přechody od fotky poznat nejde: bez rozdělané mapy hláška nabídne Kresbu jedním klepnutím
+  const tryDrawing = {
+    action: {
+      label: 'Zkusit Kresbu',
+      run: () => {
+        applyPreset('drawing');
+        toast('Druh Kresba: plochy čisté, tečky jen v přechodech.', { action: { label: 'Vrátit Fotku', run: () => applyPreset('photo') } });
+      },
+    },
+  };
   if (message) toast(message, undoAction(prev));
-  else if (prev) toast(`Nový obrázek: ${source.name}. ${note}`.trim(), undoAction(prev));
-  else if (note) toast(note.replace(/^Je malý, /, 'Malý obrázek: ').replace(/^Vypadá jako/, 'Obrázek vypadá jako').replace(/^Je celý/, 'Obrázek je celý'));
+  else if (prev) toast(`Nový obrázek: ${source.name}. ${note.charAt(0).toUpperCase()}${note.slice(1)}${note ? '.' : ''}`.trim(), undoAction(prev));
+  else if (note) toast(`Obrázek ${note}.`, kind === 'photo' && !look.empty ? tryDrawing : {});
 }
 
 async function openFile(file) {

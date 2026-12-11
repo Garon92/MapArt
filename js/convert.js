@@ -310,7 +310,411 @@ function bayer(n) {
 /** Pravidelná mřížka (Bayer). Klíč „bayer“ je 4×4, jak ho znají starší projekty. */
 export const ORDERED = { bayer2: bayer(2), bayer: bayer(4), bayer8: bayer(8) };
 
-export const DITHERS = ['floyd', 'jjn', 'stucki', 'burkes', 'sierra', 'atkinson', 'bayer2', 'bayer', 'bayer8', 'none'];
+/**
+ * smart = kresba: plochy čisté, tečky jen tam, kde by bez nich vznikl pruh. clean = logo: žádné tečky,
+ * plochy vyhlazené a uklizené. none = každý bod zvlášť nejbližší barvou (pixel art).
+ */
+export const DITHERS = ['smart', 'clean', 'floyd', 'jjn', 'stucki', 'burkes', 'sierra', 'atkinson', 'bayer2', 'bayer', 'bayer8', 'none'];
+
+// ---------- kresba a logo: čisté plochy, tečky jen proti pruhům ----------
+const FIRE_ID = 4; // čistá červená (redstone): v plochách pleti a růžové dělá rudé fleky
+const SMART = {
+  cmin: 0.19, hueWin: 20, dl: 0.25,                // moc syté barvy stáhnout na sytost, kterou paleta v odstínu umí
+  radius: 2, sigmaS: 1.5, sigmaR: 0.05, rounds: 2, // vyhlazení stínování uvnitř ploch, hrany zůstanou
+  fireC: 0.21, fireL: 0.66,                        // čistá červená jen pro opravdu syté tmavší červené
+  eps: 0.025,                                      // sousední body bez skutečné hrany se liší méně
+  area: 0.02, minStd: 0.015, band: 0.05,           // přechod: velké místo, barva se v něm mění a udělala by 2+ pruhy
+  levels: [0.25, 0.5, 0.75, 1], tile: 8,          // síly teček na zkoušku, po dlaždicích tile × tile bodů
+  sigma: 1.5, tol: 0.01, maxErr: 0.08,             // rozmazaná chyba (pohled z dálky), kterou už oko nevidí jako pruh
+  prune: 0.0015, keep: 8, speck: 0.05,             // úklid ploch: vzácné barvy a osamocené tečky
+};
+
+/** Oklab bodu do pole na místo off (bez vytváření pole pro každý bod). */
+function oklabInto(r, g, b, out, off) {
+  const lr = LIN[r], lg = LIN[g], lb = LIN[b];
+  const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+  const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+  const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+  out[off] = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  out[off + 1] = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  out[off + 2] = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+}
+
+/** Sytost bodů nad cmin stáhne na nejvyšší sytost palety v podobném odstínu a jasu (jinak by přeskočila na jiný odstín). */
+function compressGamut(lab, mask, pal) {
+  const P = pal.list.length, pl = pal.lab;
+  const pC = new Float64Array(P), pH = new Float64Array(P);
+  for (let k = 0; k < P; k++) {
+    pC[k] = Math.hypot(pl[k * 3 + 1], pl[k * 3 + 2]);
+    pH[k] = ((Math.atan2(pl[k * 3 + 2], pl[k * 3 + 1]) * 180) / Math.PI + 360) % 360;
+  }
+  const cache = new Float64Array(101 * 360).fill(-1); // [jas po 0,01][odstín po stupni] -> největší sytost
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i]) continue;
+    const a = lab[i * 3 + 1], b = lab[i * 3 + 2], C = Math.hypot(a, b);
+    if (C < SMART.cmin) continue;
+    const lq = Math.max(0, Math.min(100, Math.round(lab[i * 3] * 100)));
+    const hq = Math.round(((Math.atan2(b, a) * 180) / Math.PI + 360) % 360) % 360;
+    const key = lq * 360 + hq;
+    let cmax = cache[key];
+    if (cmax < 0) {
+      let best = -1;
+      for (let k = 0; k < P; k++) {
+        const dh = Math.abs(((pH[k] - hq + 540) % 360) - 180);
+        if (dh < SMART.hueWin && Math.abs(pl[k * 3] - lq / 100) < SMART.dl && pC[k] > 0.02 && pC[k] > best) best = pC[k];
+      }
+      cmax = cache[key] = best > 0 ? best : Infinity;
+    }
+    if (C > cmax) { lab[i * 3 + 1] = (a * cmax) / C; lab[i * 3 + 2] = (b * cmax) / C; }
+  }
+}
+
+/** Vyhlazení zachovávající hrany (bilaterální filtr v Oklab): stínování uvnitř ploch srovná, obrysy nechá. */
+function bilateral(lab, mask, width, height) {
+  const R = SMART.radius;
+  const taps = [];
+  for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) taps.push(dx, dy, Math.exp(-(dx * dx + dy * dy) / (2 * SMART.sigmaS ** 2)));
+  // váha podle rozdílu barev z tabulky: exp(-d² / 2σ²), od d² ≈ 0,046 je prakticky nula
+  const k2 = 1 / (2 * SMART.sigmaR ** 2), D2 = 9.2 / k2, N = 2048, step = N / D2;
+  const range = new Float64Array(N);
+  for (let j = 0; j < N; j++) range[j] = Math.exp(-(j / step) * k2);
+  const T = taps.length / 3;
+  const off = new Int32Array(T), tw = new Float64Array(T);
+  for (let t = 0; t < T; t++) { off[t] = taps[t * 3 + 1] * width + taps[t * 3]; tw[t] = taps[t * 3 + 2]; }
+  let src = lab;
+  for (let round = 0; round < SMART.rounds; round++) {
+    const dst = src.slice();
+    for (let y = 0; y < height; y++) {
+      const inner = y >= R && y < height - R;
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        if (!mask[i]) continue;
+        const L = src[i * 3], A = src[i * 3 + 1], B = src[i * 3 + 2];
+        let sl = 0, sa = 0, sb = 0, ws = 0;
+        const fast = inner && x >= R && x < width - R; // uvnitř obrázku bez hlídání okrajů
+        for (let t = 0; t < T; t++) {
+          let j;
+          if (fast) j = i + off[t];
+          else {
+            const xx = x + taps[t * 3], yy = y + taps[t * 3 + 1];
+            if (xx < 0 || yy < 0 || xx >= width || yy >= height) continue;
+            j = yy * width + xx;
+          }
+          if (!mask[j]) continue;
+          const l2 = src[j * 3], a2 = src[j * 3 + 1], b2 = src[j * 3 + 2];
+          const d = (l2 - L) * (l2 - L) + (a2 - A) * (a2 - A) + (b2 - B) * (b2 - B);
+          if (d >= D2) continue;
+          const w = tw[t] * range[(d * step) | 0];
+          sl += l2 * w; sa += a2 * w; sb += b2 * w; ws += w;
+        }
+        dst[i * 3] = sl / ws; dst[i * 3 + 1] = sa / ws; dst[i * 3 + 2] = sb / ws;
+      }
+    }
+    src = dst;
+  }
+  return src;
+}
+
+/**
+ * Kresba (dots) nebo logo (bez teček) z RGBA do bajtů mapy:
+ * 1. moc syté barvy na to, co paleta umí, a vyhlazení stínování uvnitř ploch,
+ * 2. každý bod nejbližší barvou (čistá červená jen pro syté tmavší červené),
+ * 3. velká místa bez hran, kde se barva plynule mění a udělala by pruhy (nebe, kopec): po dlaždicích
+ *    nejslabší tečky, se kterými mapa z dálky sedí na předlohu (pruh ještě není vidět),
+ * 4. v plochách bez teček pryč vzácné barvy a osamocené body podobné okolí.
+ * @param {number} strength síla teček 0–1 (u loga se nepoužije)
+ */
+export function smartQuantize(rgba, width, height, pal, { dots = true, strength = 0.85 } = {}) {
+  const n = width * height;
+  const out = new Uint8Array(n);
+  const mask = new Uint8Array(n);
+  let lab = new Float32Array(n * 3);
+  let fg = 0;
+  for (let i = 0; i < n; i++) {
+    if (rgba[i * 4 + 3] < 128) continue;
+    mask[i] = 1;
+    fg++;
+    oklabInto(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], lab, i * 3);
+  }
+  if (!fg) return out;
+  const P = pal.list.length, pl = pal.lab;
+  const fire = new Uint8Array(P);
+  for (let k = 0; k < P; k++) fire[k] = pal.list[k].id === FIRE_ID ? 1 : 0;
+  if (fire.every(Boolean)) fire.fill(0); // paleta bez jiných barev: zákaz by nic nenechal
+  compressGamut(lab, mask, pal);
+  lab = bilateral(lab, mask, width, height);
+
+  const fireOk = (i) => Math.hypot(lab[i * 3 + 1], lab[i * 3 + 2]) > SMART.fireC && lab[i * 3] < SMART.fireL;
+  /** Nejbližší barva palety (index v pal.list), allowed = jen tyhle indexy. */
+  const nearestExact = (L, A, B, okFire, allowed) => {
+    let best = -1, bestD = Infinity;
+    for (let pass = 0; pass < 2 && best < 0; pass++) {
+      for (let k = 0; k < P; k++) {
+        if (allowed && !allowed[k]) continue;
+        if (fire[k] && !okFire && pass === 0) continue;
+        const dl = pl[k * 3] - L;
+        let d = dl * dl;
+        if (d >= bestD) continue;
+        const da = pl[k * 3 + 1] - A, db = pl[k * 3 + 2] - B;
+        d += da * da + db * db;
+        if (d < bestD) { bestD = d; best = k; }
+      }
+    }
+    return best;
+  };
+  // rychlá nejbližší barva: Oklab po 1/255, spočítaná ze středu buňky (nezávisí na pořadí bodů)
+  const SLOTS = 1 << 18, keys = new Int32Array(SLOTS).fill(-1), vals = new Int16Array(SLOTS);
+  const nearest = (L, A, B, okFire) => {
+    const lq = Math.max(0, Math.min(255, Math.round(L * 255)));
+    const aq = Math.max(0, Math.min(255, Math.round((A + 0.5) * 255)));
+    const bq = Math.max(0, Math.min(255, Math.round((B + 0.5) * 255)));
+    const key = (okFire ? 1 << 24 : 0) | (lq << 16) | (aq << 8) | bq;
+    const slot = Math.imul(key, 0x9e3779b1) >>> 14;
+    if (keys[slot] === key) return vals[slot];
+    const v = nearestExact(lq / 255, aq / 255 - 0.5, bq / 255 - 0.5, okFire, null);
+    keys[slot] = key;
+    vals[slot] = v;
+    return v;
+  };
+  const dist = (i, k) => Math.hypot(pl[k * 3] - lab[i * 3], pl[k * 3 + 1] - lab[i * 3 + 1], pl[k * 3 + 2] - lab[i * 3 + 2]);
+
+  // 2) ploché přiřazení
+  const idx = new Int16Array(n).fill(-1);
+  for (let i = 0; i < n; i++) if (mask[i]) idx[i] = nearest(lab[i * 3], lab[i * 3 + 1], lab[i * 3 + 2], fireOk(i));
+
+  // 3) místa bez skutečných hran (sousedé s malým rozdílem patří k sobě) a která z nich by udělala pruhy
+  const strengthAt = new Float32Array(n);
+  const live = new Uint8Array(n);
+  const region = new Int32Array(n).fill(-1);
+  if (dots && strength > 0) {
+    const par = new Int32Array(n);
+    for (let i = 0; i < n; i++) par[i] = i;
+    const find = (i) => {
+      while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; }
+      return i;
+    };
+    const join = (i, j) => {
+      const a = find(i), b = find(j);
+      if (a !== b) par[Math.max(a, b)] = Math.min(a, b);
+    };
+    const eps2 = SMART.eps ** 2;
+    const near = (i, j) => (lab[i * 3] - lab[j * 3]) ** 2 + (lab[i * 3 + 1] - lab[j * 3 + 1]) ** 2 + (lab[i * 3 + 2] - lab[j * 3 + 2]) ** 2 < eps2;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        if (!mask[i]) continue;
+        if (x + 1 < width && mask[i + 1] && near(i, i + 1)) join(i, i + 1);
+        if (y + 1 < height && mask[i + width] && near(i, i + width)) join(i, i + width);
+      }
+    }
+    const idOf = new Int32Array(n).fill(-1);
+    let R = 0;
+    for (let i = 0; i < n; i++) {
+      if (!mask[i]) continue;
+      const r = find(i);
+      if (idOf[r] < 0) idOf[r] = R++;
+      region[i] = idOf[r];
+    }
+    const cnt = new Float64Array(R), sum = new Float64Array(R * 4);
+    for (let i = 0; i < n; i++) {
+      if (!mask[i]) continue;
+      const r = region[i], L = lab[i * 3], A = lab[i * 3 + 1], B = lab[i * 3 + 2];
+      cnt[r]++;
+      sum[r * 4] += L; sum[r * 4 + 1] += A; sum[r * 4 + 2] += B; sum[r * 4 + 3] += L * L + A * A + B * B;
+    }
+    const minArea = Math.max(64, SMART.area * fg);
+    const big = new Int32Array(R).fill(-1);
+    let nb = 0;
+    for (let r = 0; r < R; r++) if (cnt[r] >= minArea) big[r] = nb++;
+    const hist = new Int32Array(nb * P);
+    for (let i = 0; i < n; i++) if (mask[i] && big[region[i]] >= 0) hist[big[region[i]] * P + idx[i]]++;
+    const grad = new Uint8Array(R);
+    for (let r = 0; r < R; r++) {
+      if (big[r] < 0) continue;
+      const c = cnt[r], mL = sum[r * 4] / c, mA = sum[r * 4 + 1] / c, mB = sum[r * 4 + 2] / c;
+      const sd = Math.sqrt(Math.max(0, sum[r * 4 + 3] / c - mL * mL - mA * mA - mB * mB));
+      let bands = 0;
+      for (let k = 0; k < P; k++) if (hist[big[r] * P + k] >= SMART.band * c) bands++;
+      if (sd >= SMART.minStd && bands >= 2) grad[r] = 1;
+    }
+    for (let i = 0; i < n; i++) if (mask[i] && grad[region[i]]) live[i] = 1;
+
+    // rozptyl s místní silou (sila = jedno číslo, nebo síla pro každý bod), chyba nepřeteče přes skutečnou hranu
+    const TAPS = [1, 0, 7 / 16, -1, 1, 3 / 16, 0, 1, 5 / 16, 1, 1, 1 / 16];
+    const diffuse = (sila) => {
+      const ix = idx.slice();
+      const buf = lab.slice();
+      for (let y = 0; y < height; y++) {
+        const ltr = y % 2 === 0;
+        for (let j = 0; j < width; j++) {
+          const x = ltr ? j : width - 1 - j, i = y * width + x;
+          if (!live[i]) continue;
+          const L = buf[i * 3], A = buf[i * 3 + 1], B = buf[i * 3 + 2];
+          const k = nearest(L, A, B, fireOk(i));
+          ix[i] = k;
+          const s = typeof sila === 'number' ? sila : sila[i];
+          if (s <= 0) continue;
+          let eL = (L - pl[k * 3]) * s, eA = (A - pl[k * 3 + 1]) * s, eB = (B - pl[k * 3 + 2]) * s;
+          const e = Math.hypot(eL, eA, eB);
+          if (e > SMART.maxErr) { const f = SMART.maxErr / e; eL *= f; eA *= f; eB *= f; }
+          for (let t = 0; t < TAPS.length; t += 3) {
+            const xx = x + (ltr ? TAPS[t] : -TAPS[t]), yy = y + TAPS[t + 1];
+            if (xx < 0 || xx >= width || yy >= height) continue;
+            const q = yy * width + xx;
+            if (!live[q] || region[q] !== region[i]) continue;
+            const w = TAPS[t + 2];
+            buf[q * 3] += eL * w; buf[q * 3 + 1] += eA * w; buf[q * 3 + 2] += eB * w;
+          }
+        }
+      }
+      return ix;
+    };
+
+    // Chyba mapy proti předloze rozmazaná, jak ji oko vidí z dálky (pruh = rozmazaná chyba, tečky se slijí),
+    // průměrně po dlaždicích. Gauss je oddělitelný: vodorovně do tmp, svisle rovnou do součtu dlaždice.
+    const RAD = Math.ceil(SMART.sigma * 2);
+    const gw = new Float64Array(2 * RAD + 1);
+    let gsum = 0;
+    for (let d = -RAD; d <= RAD; d++) gsum += gw[d + RAD] = Math.exp(-(d * d) / (2 * SMART.sigma ** 2));
+    for (let d = 0; d < gw.length; d++) gw[d] /= gsum;
+    const TS = SMART.tile, tw = Math.ceil(width / TS), th = Math.ceil(height / TS), NT = tw * th;
+    const err = new Float32Array(n * 3), tmp = new Float32Array(n * 3);
+    const tileErr = (ix) => {
+      err.fill(0);
+      for (let i = 0; i < n; i++) {
+        if (!live[i]) continue;
+        const k = ix[i];
+        err[i * 3] = pl[k * 3] - lab[i * 3]; err[i * 3 + 1] = pl[k * 3 + 1] - lab[i * 3 + 1]; err[i * 3 + 2] = pl[k * 3 + 2] - lab[i * 3 + 2];
+      }
+      for (let y = 0; y < height; y++) {
+        const row = y * width;
+        for (let x = 0; x < width; x++) {
+          let l = 0, aa = 0, bb = 0;
+          const lo = Math.max(-RAD, -x), hi = Math.min(RAD, width - 1 - x);
+          for (let d = lo; d <= hi; d++) {
+            const j = (row + x + d) * 3, w = gw[d + RAD];
+            l += err[j] * w; aa += err[j + 1] * w; bb += err[j + 2] * w;
+          }
+          const o = (row + x) * 3;
+          tmp[o] = l; tmp[o + 1] = aa; tmp[o + 2] = bb;
+        }
+      }
+      const sum = new Float64Array(NT), cntT = new Float64Array(NT);
+      for (let y = 0; y < height; y++) {
+        const lo = Math.max(-RAD, -y), hi = Math.min(RAD, height - 1 - y);
+        const trow = Math.floor(y / TS) * tw;
+        for (let x = 0; x < width; x++) {
+          const i = y * width + x;
+          if (!live[i]) continue;
+          let l = 0, aa = 0, bb = 0;
+          for (let d = lo; d <= hi; d++) {
+            const j = (i + d * width) * 3, w = gw[d + RAD];
+            l += tmp[j] * w; aa += tmp[j + 1] * w; bb += tmp[j + 2] * w;
+          }
+          const t = trow + Math.floor(x / TS);
+          sum[t] += Math.sqrt(l * l + aa * aa + bb * bb);
+          cntT[t]++;
+        }
+      }
+      for (let t = 0; t < NT; t++) sum[t] = cntT[t] ? sum[t] / cntT[t] : -1;
+      return sum;
+    };
+
+    // každá dlaždice dostane nejslabší zkoušenou sílu, se kterou chyba nepřekročí tol (jinak tu nejlepší)
+    const levels = [0, ...SMART.levels];
+    const errs = [tileErr(idx)];
+    for (const k of SMART.levels) errs.push(tileErr(diffuse(k * strength)));
+    const pick = new Float32Array(NT);
+    for (let t = 0; t < NT; t++) {
+      if (errs[0][t] < 0) continue;
+      let c = levels.findIndex((_, j) => errs[j][t] <= SMART.tol);
+      if (c < 0) { c = 0; for (let j = 1; j < levels.length; j++) if (errs[j][t] < errs[c][t]) c = j; }
+      pick[t] = levels[c];
+    }
+    // síla plynule mezi středy dlaždic, ať na hranici dlaždic nevznikne schod v hustotě teček
+    for (let y = 0; y < height; y++) {
+      const fy = Math.min(th - 1, Math.max(0, (y + 0.5) / TS - 0.5));
+      const y0 = Math.floor(fy), y1 = Math.min(th - 1, y0 + 1), wy = fy - y0;
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        if (!live[i]) continue;
+        const fx = Math.min(tw - 1, Math.max(0, (x + 0.5) / TS - 0.5));
+        const x0 = Math.floor(fx), x1 = Math.min(tw - 1, x0 + 1), wx = fx - x0;
+        const top = pick[y0 * tw + x0] * (1 - wx) + pick[y0 * tw + x1] * wx;
+        const bottom = pick[y1 * tw + x0] * (1 - wx) + pick[y1 * tw + x1] * wx;
+        strengthAt[i] = (top * (1 - wy) + bottom * wy) * strength;
+      }
+    }
+    idx.set(diffuse(strengthAt));
+  }
+
+  // 4) úklid tam, kde nejsou tečky
+  const quiet = (i) => mask[i] && strengthAt[i] < 0.05;
+  const minimum = Math.max(3, Math.floor(SMART.prune * fg));
+  // body bez teček v seznamech podle barvy (vyřazená barva předá své body nejbližší zbylé)
+  const count = new Int32Array(P), head = new Int32Array(P).fill(-1), link = new Int32Array(n);
+  for (let i = n - 1; i >= 0; i--) {
+    if (!quiet(i)) continue;
+    const k = idx[i];
+    count[k]++;
+    link[i] = head[k];
+    head[k] = i;
+  }
+  const alive = new Uint8Array(P);
+  for (let k = 0; k < P; k++) alive[k] = count[k] > 0 ? 1 : 0;
+  for (;;) {
+    let used = 0, rare = -1;
+    for (let k = 0; k < P; k++) if (alive[k]) { used++; if (rare < 0 || count[k] < count[rare]) rare = k; }
+    if (used <= SMART.keep || rare < 0 || count[rare] >= minimum) break;
+    alive[rare] = 0;
+    for (let i = head[rare]; i >= 0;) {
+      const after = link[i];
+      const t = nearestExact(lab[i * 3], lab[i * 3 + 1], lab[i * 3 + 2], fireOk(i), alive);
+      idx[i] = t;
+      count[t]++;
+      link[i] = head[t];
+      head[t] = i;
+      i = after;
+    }
+    head[rare] = -1;
+    count[rare] = 0;
+  }
+  const around = new Int16Array(8), aroundN = new Uint8Array(8);
+  for (let round = 0; round < 2; round++) {
+    const was = idx.slice();
+    let changed = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        if (!quiet(i)) continue;
+        let m = 0, own = false;
+        for (let dy = -1; dy <= 1 && !own; dy++) {
+          const yy = y + dy;
+          if (yy < 0 || yy >= height) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const xx = x + dx;
+            if ((!dx && !dy) || xx < 0 || xx >= width) continue;
+            const j = yy * width + xx;
+            if (!mask[j]) continue;
+            const v = was[j];
+            if (v === was[i]) { own = true; break; }
+            let f = 0;
+            while (f < m && around[f] !== v) f++;
+            if (f === m) { around[m] = v; aroundN[m] = 0; m++; }
+            aroundN[f]++;
+          }
+        }
+        if (own || !m) continue;
+        let best = 0;
+        for (let f = 1; f < m; f++) if (aroundN[f] > aroundN[best] || (aroundN[f] === aroundN[best] && around[f] < around[best])) best = f;
+        if (aroundN[best] >= 4 && dist(i, around[best]) <= SMART.speck) { idx[i] = around[best]; changed++; }
+      }
+    }
+    if (!changed) break;
+  }
+  for (let i = 0; i < n; i++) if (mask[i]) out[i] = pal.list[idx[i]].byte;
+  return out;
+}
 
 /**
  * Které barvy vynechat, aby obrázek měl nejvýš maxIds druhů bloků (barva mapy = jeden druh bloku, odstíny
@@ -387,6 +791,7 @@ export function quantize(rgba, width, height, { mode = 'all', dither = 'floyd', 
   const out = new Uint8Array(n);
   const s = Math.max(0, Math.min(1, strength));
   const pal = paletteTable(mode, exclude);
+  if (dither === 'smart' || dither === 'clean') return smartQuantize(rgba, width, height, pal, { dots: dither === 'smart', strength: s });
   const kernel = KERNELS[dither];
   if (kernel) {
     const taps = kernel.taps.map(([dx, dy, w]) => [dx, dy, w / kernel.div]);
