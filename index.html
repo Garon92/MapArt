@@ -92,6 +92,10 @@
   <link rel="modulepreload" href="js/pixelfont.js">
   <link rel="modulepreload" href="js/paint.js">
   <link rel="modulepreload" href="js/stickers.js">
+  <link rel="modulepreload" href="js/templates.js">
+  <link rel="modulepreload" href="js/landscapes.js">
+  <link rel="modulepreload" href="js/signs.js">
+  <link rel="modulepreload" href="js/settings.js">
   <link rel="modulepreload" href="js/covers.js">
   <link rel="modulepreload" href="js/skin.js">
   <link rel="modulepreload" href="js/sample.js">
@@ -110,9 +114,9 @@
         <select id="jump-section" aria-label="Přejít na část editoru">
           <option value="" disabled selected>Úpravy</option>
           <option value="viewer">Náhled mapy</option>
+          <option value="adjust-section">Styl a barvy</option>
           <option value="size-section">Velikost a pozadí</option>
           <option value="image-section">Obrázek a výřez</option>
-          <option value="adjust-section">Barvy</option>
           <option value="texts-section">Nápisy a QR kódy</option>
           <option value="item-section">Předmět ve hře</option>
           <option value="export-section">Stáhnout a postavit</option>
@@ -120,6 +124,9 @@
         </select>
         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
       </label>
+      <button class="btn ghost" id="browse-templates" type="button" aria-label="Šablony">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span>Šablony</span>
+      </button>
       <button class="btn ghost" id="new-btn" type="button" aria-label="Nový" title="Začít novou mapu" hidden>
         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg><span>Nový</span>
       </button>
@@ -194,34 +201,43 @@
 
         <section class="gallery" aria-labelledby="gallery-title">
           <div class="gallery-top">
-            <div class="gallery-heading">
-              <h2 class="templates-title" id="gallery-title">Šablony</h2>
-              <label class="preview-mode"><input type="checkbox" id="preview-templates"> Náhledy map</label>
-            </div>
-            <div class="filters" role="group" aria-label="Kategorie šablon">
-              <button type="button" data-category="all" aria-pressed="true">Všechny</button>
-              <button type="button" data-category="greetings" aria-pressed="false">Přání</button>
-              <button type="button" data-category="signs" aria-pressed="false">Cedule</button>
-              <button type="button" data-category="other" aria-pressed="false">Ostatní</button>
-            </div>
+            <h2 class="templates-title" id="gallery-title" tabindex="-1">Šablony <span id="template-count"></span></h2>
+            <label class="template-search">
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+              <input type="search" id="template-search" aria-label="Hledat šablony" placeholder="Hledat šablonu…" autocomplete="off">
+            </label>
+            <label class="art-toggle" title="U ilustrací skryje texty i při otevření v editoru"><input type="checkbox" id="art-only">Bez nápisů</label>
           </div>
-          <!-- dlaždice jsou tu hned, obrázky do nich nakreslí app.js: na pomalém internetu se tak stránka po načtení neposune; hlídá test -->
-          <div class="templates" id="templates">
-            <button class="template" type="button" data-template="birthday" disabled><span class="template-ph"></span><span>Narozeniny</span></button>
-            <button class="template" type="button" data-template="xmas" disabled><span class="template-ph"></span><span>Vánoce</span></button>
-            <button class="template" type="button" data-template="pf" disabled><span class="template-ph"></span><span>Nový rok</span></button>
-            <button class="template" type="button" data-template="valentine" disabled><span class="template-ph"></span><span>Valentýn</span></button>
-            <button class="template" type="button" data-template="easter" disabled><span class="template-ph"></span><span>Velikonoce</span></button>
-            <button class="template" type="button" data-template="mother" disabled><span class="template-ph"></span><span>Den matek</span></button>
-            <button class="template" type="button" data-template="invite" disabled><span class="template-ph"></span><span>Pozvánka</span></button>
-            <button class="template" type="button" data-template="diploma" disabled><span class="template-ph"></span><span>Diplom</span></button>
-            <button class="template wide" type="button" data-template="name" disabled><span class="template-ph"></span><span>Jmenovka</span></button>
-            <button class="template wide" type="button" data-template="base" disabled><span class="template-ph"></span><span>Základna</span></button>
-            <button class="template" type="button" data-template="shop" disabled><span class="template-ph"></span><span>Obchod</span></button>
-            <button class="template" type="button" data-template="wanted" disabled><span class="template-ph"></span><span>Hledá se</span></button>
-            <button class="template" type="button" data-template="warning" disabled><span class="template-ph"></span><span>Pozor</span></button>
-            <button class="template" type="button" data-template="signpost" disabled><span class="template-ph"></span><span>Rozcestník</span></button>
+          <div class="category-picker">
+            <div class="filters" id="categories" role="group" aria-label="Kategorie šablon">
+              <button type="button" data-category="all" aria-pressed="true">Vše</button>
+              <button type="button" data-category="favorites" aria-pressed="false" data-icon="heart">Oblíbené</button>
+              <button type="button" data-category="wishes" aria-pressed="false" data-icon="cake">Přání</button>
+              <button type="button" data-category="landscapes" aria-pressed="false" data-icon="tree">Krajiny</button>
+              <button type="button" data-category="animals" aria-pressed="false" data-icon="cat">Zvířata</button>
+              <button type="button" data-category="signs" aria-pressed="false" data-icon="house">Cedule</button>
+              <button type="button" data-category="holidays" aria-pressed="false" data-icon="gift">Svátky</button>
+              <button type="button" data-category="events" aria-pressed="false" data-icon="balloons">Akce</button>
+              <button type="button" data-category="awards" aria-pressed="false" data-icon="trophy">Ocenění</button>
+              <button type="button" data-category="classic" aria-pressed="false">Klasika</button>
+            </div>
+            <button type="button" class="icon-btn" id="more-categories" aria-label="Všechny kategorie" aria-controls="categories" aria-expanded="false">
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
           </div>
+          <div id="template-status" class="sr-only" role="status"></div>
+          <div class="templates" id="templates"></div>
+          <div class="gallery-empty" hidden>
+            <p></p><button class="btn small" type="button" id="clear-filters">Zobrazit všechny šablony</button>
+          </div>
+          <template id="template-tile">
+            <div class="tile">
+              <button class="template" type="button"><canvas aria-hidden="true"></canvas><span></span></button>
+              <button class="favorite icon-btn" type="button">
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21 3.8 13C-2 7.3 6 .2 12 6.5 18 .2 26 7.3 20.2 13Z"/></svg>
+              </button>
+            </div>
+          </template>
         </section>
       </div>
 
@@ -283,8 +299,79 @@
     </section>
 
     <aside class="panel" id="panel" hidden>
-      <details open id="size-section">
-        <summary><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M4 4l5 5m6 6 5 5M4 20l5-5m6-6 5-5"/></svg>Velikost a pozadí</summary>
+      <details open id="adjust-section">
+        <summary><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h3m4 0h11M3 17h11m4 0h3"/><circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/></svg><span id="adjust-label">Styl a barvy</span><span class="summary-value" id="style-state"></span></summary>
+        <div id="preset-field">
+          <div class="field-head">
+            <span id="preset-label">Druh obrázku</span>
+            <button type="button" class="link-btn" id="my-styles">Moje styly</button>
+          </div>
+          <div class="preset-seg" role="group" aria-labelledby="preset-label"></div>
+          <p class="hint" id="preset-hint" aria-live="polite"></p>
+          <div class="seg tuning-tabs" role="group" aria-label="Nastavení převodu">
+            <button type="button" data-tuning="tones" aria-controls="tones" aria-pressed="true">Doladit</button>
+            <button type="button" data-tuning="pattern" aria-controls="pattern" aria-pressed="false">Rozptyl</button>
+            <button type="button" data-tuning="build-opts" aria-controls="build-opts" aria-pressed="false">Stavba</button>
+          </div>
+        </div>
+        <div id="tones">
+          <div class="tone-choices">
+            <button class="btn small" type="button" id="auto-adjust" title="Doladit podle tvého obrázku"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4 2.4 6.6L18 13l-6.6 2.4L9 22l-2.4-6.6L0 13l6.6-2.4ZM19 2v6m-3-3h6"/></svg>Auto</button>
+            <button class="btn small" type="button" data-tone="vivid">Živé</button>
+            <button class="btn small" type="button" data-tone="light">Projasnit</button>
+            <button class="btn small" type="button" data-tone="mono">Černobílé</button>
+          </div>
+          <div id="sliders"></div>
+          <p id="tone-hint" class="hint" aria-live="polite"></p>
+          <button type="button" class="link-btn" id="reset-adjust">Vynulovat doladění</button>
+        </div>
+        <div id="pattern" hidden>
+          <div class="field">
+            <div class="field-head"><label for="dither">Rozptyl barev</label><button class="link-btn" type="button" id="dither-compare">Porovnat všech 12</button></div>
+          <select id="dither">
+            <optgroup label="Čisté plochy">
+              <option value="smart">Kresba (tečky jen proti pruhům)</option>
+              <option value="clean">Logo (žádné tečky)</option>
+            </optgroup>
+            <optgroup label="Tečky podle chyby">
+              <option value="floyd">Jemný (Floyd–Steinberg)</option>
+              <option value="jjn">Hladký, na fotky (Jarvis–Judice–Ninke)</option>
+              <option value="stucki">Ostrý (Stucki)</option>
+              <option value="burkes">Vyvážený (Burkes)</option>
+              <option value="sierra">Lehký (Sierra Lite)</option>
+              <option value="atkinson">Kontrastní (Atkinson)</option>
+            </optgroup>
+            <optgroup label="Pravidelná mřížka">
+              <option value="bayer2">Mřížka 2 × 2</option>
+              <option value="bayer">Mřížka 4 × 4</option>
+              <option value="bayer8">Mřížka 8 × 8</option>
+            </optgroup>
+            <option value="none">Žádný, bod po bodu (pixel art)</option>
+          </select>
+          </div>
+          <p id="dither-hint" class="hint" aria-live="polite"></p>
+          <div id="strength-field"></div>
+          <label class="check"><input type="checkbox" id="pixel-art"> Ostré pixely (pixel art, bez vyhlazení)</label>
+        </div>
+        <div id="build-opts" hidden>
+          <div class="field">
+            <div class="field-head"><label for="mode">Jak mapu použiješ?</label><button type="button" class="link-btn" id="reset-build">Výchozí</button></div>
+            <select id="mode"></select>
+          </div>
+          <p class="hint" id="mode-hint"></p>
+          <label class="field">Dostupné bloky
+            <select id="blockset"></select>
+          </label>
+          <p class="hint" id="blockset-hint" hidden></p>
+          <label class="field" id="maxblocks-field">Kolik druhů bloků na obrázek?
+            <select id="maxblocks"></select>
+          </label>
+          <p class="hint" id="maxblocks-hint" hidden></p>
+        </div>
+      </details>
+
+      <details id="size-section">
+        <summary><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M4 4l5 5m6 6 5 5M4 20l5-5m6-6 5-5"/></svg>Velikost a pozadí<span class="summary-value" id="size-state"></span></summary>
         <div class="row two">
           <label>Mapy na šířku
             <span class="stepper"><button type="button" data-step="columns" data-d="-1" aria-label="Méně map na šířku">−</button><output id="columns-out">1</output><button type="button" data-step="columns" data-d="1" aria-label="Víc map na šířku">+</button></span>
@@ -321,16 +408,6 @@
           <button class="btn small" type="button" id="collage-btn" title="Víc fotek do mřížky, každá na své mapy">Koláž z fotek</button>
           <button class="btn small" type="button" data-skin>Postavička hráče</button>
         </div>
-        <div class="field" id="preset-field">
-          <span id="preset-label">Druh obrázku</span>
-          <div class="seg preset-seg" role="group" aria-labelledby="preset-label">
-            <button type="button" data-preset="photo" aria-pressed="false" title="Barvy, které mapa nemá, složí z teček. Nejvěrnější pro fotky">Fotka</button>
-            <button type="button" data-preset="drawing" aria-pressed="false" title="Plochy čisté, tečky jen v přechodech, kde by jinak vznikly pruhy">Kresba</button>
-            <button type="button" data-preset="logo" aria-pressed="false" title="Žádné tečky, každá plocha jednou barvou">Logo</button>
-            <button type="button" data-preset="pixel" aria-pressed="false" title="Ostré pixely bez vyhlazení a bez teček, na malé obrázky a skiny">Pixel art</button>
-          </div>
-          <p class="hint" id="preset-hint" aria-live="polite"></p>
-        </div>
         <div id="crop-controls">
           <label class="field">Přizpůsobení
             <select id="fit">
@@ -347,7 +424,6 @@
             <button class="btn small" type="button" id="flip" aria-pressed="false">Zrcadlit ⇋</button>
             <button class="btn small" type="button" id="center">Vycentrovat</button>
           </div>
-          <label class="check"><input type="checkbox" id="pixel-art"> Ostré pixely (pixel art, bez vyhlazení)</label>
           <label class="check" title="Jednobarevné pozadí kolem obrázku (třeba bílé) udělá průhledné"><input type="checkbox" id="cutout"> Odstranit pozadí obrázku</label>
           <div id="cutout-opts" hidden>
             <label class="field" for="cutoutTol">Citlivost <output data-for="cutoutTol" aria-hidden="true"></output>
@@ -358,66 +434,9 @@
         </div>
       </details>
 
-      <details id="adjust-section">
-        <summary><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h3m4 0h11M3 17h11m4 0h3"/><circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/></svg>Barvy</summary>
-        <label class="field" for="brightness">Jas <output data-for="brightness" aria-hidden="true"></output>
-          <input type="range" id="brightness" min="-100" max="100" step="1" value="0"></label>
-        <label class="field" for="contrast">Kontrast <output data-for="contrast" aria-hidden="true"></output>
-          <input type="range" id="contrast" min="-100" max="100" step="1" value="0"></label>
-        <label class="field" for="saturation">Sytost <output data-for="saturation" aria-hidden="true"></output>
-          <input type="range" id="saturation" min="-100" max="100" step="1" value="0"></label>
-        <label class="field" for="sharpen">Ostrost <output data-for="sharpen" aria-hidden="true"></output>
-          <input type="range" id="sharpen" min="0" max="100" step="1" value="0"></label>
-        <div class="row buttons">
-          <button class="btn small" type="button" id="auto-adjust" title="Roztáhne tmavé a světlé tóny fotky, mdlé fotce přidá sytost a zmenšené ostrost">✨ Automaticky</button>
-          <button class="btn small" type="button" id="reset-adjust" title="Jas, kontrast, sytost a ostrost na nulu">Výchozí</button>
-        </div>
-        <div class="field">
-          <div class="field-head"><label for="dither">Rozptyl barev</label><button class="link-btn" type="button" id="dither-compare" title="Všechny druhy rozptylu vedle sebe na kousku tvého obrázku">Porovnat</button></div>
-          <select id="dither">
-            <optgroup label="Čisté plochy">
-              <option value="smart">Kresba (tečky jen proti pruhům)</option>
-              <option value="clean">Logo (žádné tečky)</option>
-            </optgroup>
-            <optgroup label="Tečky podle chyby">
-              <option value="floyd">Jemný (Floyd–Steinberg)</option>
-              <option value="jjn">Hladký, na fotky (Jarvis–Judice–Ninke)</option>
-              <option value="stucki">Ostrý (Stucki)</option>
-              <option value="burkes">Vyvážený (Burkes)</option>
-              <option value="sierra">Lehký (Sierra Lite)</option>
-              <option value="atkinson">Kontrastní (Atkinson)</option>
-            </optgroup>
-            <optgroup label="Pravidelná mřížka">
-              <option value="bayer2">Mřížka 2 × 2</option>
-              <option value="bayer">Mřížka 4 × 4</option>
-              <option value="bayer8">Mřížka 8 × 8</option>
-            </optgroup>
-            <option value="none">Žádný, bod po bodu (pixel art)</option>
-          </select>
-        </div>
-        <label class="field" id="strength-field" for="strength">Síla rozptylu <output data-for="strength" aria-hidden="true"></output>
-          <input type="range" id="strength" min="0" max="100" step="1" value="85"></label>
-        <p class="hint">Rozptyl skládá chybějící odstíny z teček sousedních barev. Fotkám pomůže, kresbám spíš uškodí. <em>Kresba</em> nechá plochy čisté a tečky dá jen do plynulých přechodů, kde by jinak vznikly pruhy. <em>Logo</em> nemá tečky žádné. Nápisy rozptyl nemají nikdy.</p>
-        <details class="sub" id="build-opts">
-          <summary>Pro stavbu z bloků <span class="count" id="build-opts-state"></span></summary>
-          <p class="hint">Hodí se, když budeš mapu stavět. Na dárek od správce tu nic měnit nemusíš, všechny barvy dají nejvěrnější obrázek.</p>
-          <label class="field">Paleta
-            <select id="mode"></select>
-          </label>
-          <p class="hint">Nejtmavší odstín z bloků postavit nejde, do mapy ho ale nástroj zapíše bez problému. Na stavbu přepni na tři odstíny (schody) nebo jeden (naplocho).</p>
-          <label class="field">Bloky
-            <select id="blockset"></select>
-          </label>
-          <p class="hint" id="blockset-hint" hidden></p>
-          <label class="field">Druhů bloků
-            <select id="maxblocks"></select>
-          </label>
-          <p class="hint" id="maxblocks-hint" hidden></p>
-        </details>
-      </details>
-
       <details id="texts-section">
-        <summary><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8V5h16v3m-8-3v14m-4 0h8"/></svg>Nápisy a QR kódy</summary>
+        <summary><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8V5h16v3m-8-3v14m-4 0h8"/></svg>Nápisy a QR kódy<span class="summary-value" id="text-count"></span></summary>
+        <div id="text-layers" role="group" aria-label="Vybrat nápis"></div>
         <div id="texts"></div>
         <p class="hint"><span class="mouse-inline">Nápis vyber kliknutím a táhni ho v náhledu, šipkami ho posuneš o jeden bod (se Shiftem o osm). Přepíšeš ho tlačítkem Přepsat u něj nebo dvojklikem.</span><span class="touch-inline">Nápis vyber klepnutím a táhni ho v náhledu prstem. Přepíšeš ho tlačítkem Přepsat, které se u něj objeví.</span></p>
         <div class="row buttons">
@@ -513,6 +532,22 @@
     <div class="dialog-body">
       <div id="symbol-grid"></div>
       <p class="hint">Takhle znak nakreslí pixelové písmo. Z mobilu jde napsat i jako emoji, třeba 🎂, 💎 nebo 🏠.</p>
+    </div>
+  </dialog>
+
+  <dialog class="dialog" id="styles-dialog" aria-labelledby="styles-title">
+    <div class="dialog-head">
+      <h2 id="styles-title">Moje styly</h2>
+      <button class="icon-btn" type="button" data-close aria-label="Zavřít">✕</button>
+    </div>
+    <div class="dialog-body">
+      <p class="hint">Ulož si převod, doladění barev a nastavení stavby pro další mapy v tomto prohlížeči. Výřez i nápisy si zachová každá mapa vlastní.</p>
+      <form id="save-style">
+        <label class="field" for="style-name">Název nového stylu</label>
+        <div class="row"><input type="text" id="style-name" placeholder="Třeba Večerní fotka" maxlength="40" autocomplete="off" required><button class="btn primary" type="submit">Uložit</button></div>
+      </form>
+      <p class="hint" id="style-message" role="status"></p>
+      <div id="saved-styles"></div>
     </div>
   </dialog>
 
@@ -736,6 +771,7 @@
         <li class="touch-only">Obrázek v náhledu posuneš tažením prstem a přiblížíš sevřením dvou prstů.</li>
         <li class="touch-only">Když náhled při ladění dole v panelu odjede nahoru, ukáže se malý v rohu. Klepnutím na něj se vrátíš k velkému, tažením ho přesuneš do jiného rohu. Když by zakrýval tlačítko, sám na chvíli uhne do jiného rohu. Při psaní se drží nad klávesnicí.</li>
         <li>Víc map znamená víc detailů, ale i víc rámečků na zdi. Na fotku stačí 2 × 2, na nápis jedna.</li>
+        <li>V <em>Šablonách</em> můžeš hledat i bez háčků a čárek. Srdíčkem si uložíš oblíbené návrhy. Volba <em>Bez nápisů</em> otevře jen ilustraci. U přání s textem stačí vybrat nápis na mapě nebo v části <em>Nápisy a QR kódy</em>.</li>
         <li>Nemáš po ruce obrázek? Přes <strong>Zkusit ukázku</strong> otevřeš krajinu, na které si úpravy vyzkoušíš. Dokud na ní nic nezměníš, mezi rozdělané mapy se neukládá.</li>
         <li>V nabídce <strong>Úpravy</strong> nahoře skočíš přímo k barvám, nápisům nebo stažení. Zpět se dostaneš přes <em>Náhled mapy</em>.</li>
         <li class="mouse-only">Obrázek jde přetáhnout i přímo z jiné stránky, třeba z hledání obrázků, nebo vložit jeho zkopírovanou adresu. Když to ta stránka nedovolí, klikni na obrázek pravým tlačítkem, dej <em>Kopírovat obrázek</em> a vlož ho sem.</li>
@@ -746,10 +782,11 @@
       </ul>
       <h4 id="help-barvy">Barvy</h4>
       <ul class="help-tips">
-        <li>Mdlou fotku doladí tlačítko <em>Automaticky</em> v části Barvy. Jak moc se mapa liší od předlohy, ukáže náhled <em>Porovnat</em>.</li>
-        <li><em>Druh obrázku</em> v části Obrázek nastaví převod jedním klepnutím: <em>Fotka</em> skládá chybějící barvy z teček, <em>Kresba</em> nechá plochy čisté a tečky dá jen do přechodů, kde by jinak vznikly pruhy, <em>Logo</em> nemá tečky žádné a <em>Pixel art</em> má ostré pixely. Aplikace druh odhadne sama, jestli nesedí, klepni na jiný a porovnej.</li>
+        <li>V části <em>Styl a barvy</em> upraví tlačítko <em>Auto</em> jas, kontrast, sytost a ostrost podle obrázku. Zkus i <em>Živé</em>, <em>Projasnit</em> a <em>Černobílé</em>. Každou hodnotu můžeš zadat číslem nebo vrátit šipkou vedle ní. Celý krok vrátíš tlačítkem <em>Zpět</em>.</li>
+        <li>Přes <em>Moje styly</em> si můžeš uložit oblíbené nastavení a vybrat ho i u další mapy na stejném zařízení.</li>
+        <li><em>Druh obrázku</em> nastaví převod jedním klepnutím. <em>Fotka</em> skládá chybějící barvy z teček, <em>Kresba</em> nechá plochy čisté a tečky dá jen do přechodů, kde by jinak vznikly pruhy, <em>Logo</em> nemá tečky žádné a <em>Pixel art</em> má ostré pixely. Aplikace druh odhadne sama, jestli nesedí, klepni na jiný a porovnej.</li>
         <li>Náhled <em>Porovnat</em> ukáže předlohu a mapu vedle sebe (na telefonu pod sebou). Bez zaškrtnutí <em>Vedle sebe</em> jsou přes sebe s posuvnou čárou.</li>
-        <li>Který rozptyl vybrat, ukáže tlačítko <em>Porovnat</em>: stejný kousek obrázku se všemi druhy vedle sebe.</li>
+        <li>V záložce <em>Rozptyl</em> ukáže tlačítko <em>Porovnat všech 12</em> stejný kousek obrázku ve všech variantách vedle sebe.</li>
         <li>Barva, která v obrázku nesedí? Najdi ji v části <em>Použité barvy</em> (tlačítko <em>Najít v obrázku</em> ji najde kliknutím přímo do obrázku) a po kliknutí ji vyřaď (obrázek si najde nejbližší jinou), nebo ji nahraď barvou, kterou vybereš, třeba modrou oblohu za tyrkysovou.</li>
       </ul>
       <h4 id="help-kresleni">Kreslení</h4>
@@ -781,9 +818,9 @@
       </ul>
       <h4 id="help-stavba">Stavba v survivalu</h4>
       <ul class="help-tips">
-        <li>Na stavbu z bloků otevři v části Barvy řádek <em>Pro stavbu z bloků</em> a přepni paletu na <em>Tři odstíny</em> (schody) nebo <em>Jeden odstín</em> (naplocho). Nejtmavší odstín z bloků postavit nejde. Zavřený řádek ukazuje, co je nastavené.</li>
-        <li><em>Druhů bloků</em> (v řádku <em>Pro stavbu z bloků</em>) omezí obrázek na nejvýš 4 až 32 druhů bloků: mapa sama vybere ty, které obrázek vystihnou nejlépe, a v survivalu je pak potřeba sehnat míň různých materiálů. Nápisy, pozadí a kreslení si barvy nechají, pod volbou je vidět, kolik druhů má celá mapa.</li>
-        <li>Volba <em>Bloky</em> pod paletou (taky v řádku <em>Pro stavbu z bloků</em>): <em>Bez drahých bloků</em> vynechá barvy, které jdou postavit jen z bloků z devíti drahých surovin (železo, zlato, diamant, smaragd, lapis, redstone), <em>Jen vlna a koberce</em> nechá jen 16 barev vlny. Platí pro celou mapu, i pro pozadí, ohraničení a nápisy.</li>
+        <li>V části <em>Styl a barvy</em> otevři <em>Stavba</em>. Vyber <em>Stavba do schodů</em> pro tři odstíny nebo <em>Plochá stavba</em> pro jeden. U map bez obrázku najdeš stejnou volbu v části <em>Paleta a bloky</em>.</li>
+        <li>V nabídce <em>Kolik druhů bloků na obrázek?</em> můžeš nastavit limit od 4 do 32 druhů. Mapa sama vybere ty, které obrázek vystihnou nejlépe, a v survivalu je pak potřeba sehnat míň různých materiálů. Nápisy, pozadí a kreslení si barvy nechají, pod volbou je vidět, kolik druhů má celá mapa.</li>
+        <li>V nabídce <em>Dostupné bloky</em> volba <em>Bez drahých bloků</em> vynechá barvy, které jdou postavit jen z bloků z devíti drahých surovin (železo, zlato, diamant, smaragd, lapis, redstone), <em>Jen vlna a koberce</em> nechá jen 16 barev vlny. Platí pro celou mapu, i pro pozadí, ohraničení a nápisy.</li>
         <li>Kolik bloků budeš potřebovat, ukáže v části <em>Použité barvy</em> přepínač <em>Bloky na stavbu</em>, ve stacích a shulkerech. U víc map vybereš i jednu mapu, náhled ji orámuje. <em>Kopírovat seznam</em> ho dá do schránky, třeba do zprávy kamarádovi, který pomáhá stavět.</li>
         <li><em>Jak postavit…</em> (v části Stáhnout nebo u seznamu bloků) ukáže, jak mapu postavit z bloků. <em>Postup po dílcích</em> rozdělí mapu na chunky 16 × 16 bloků a u každého bloku ukáže barvu a výšku Y, postavené dílky si odškrtáš (hodí se bez modů i hráčům z Bedrocku na Java serveru). Tlačítkem <em>Vytisknout</em> dostaneš dílky na papír, dva na stranu, s přehledem mapy a seznamem bloků. Volba <em>Chunky</em> pod náhledem (klávesa C) ukáže stejné dílky i přes mapu, s čísly při přiblížení a číslem dílku v popisku pod myší. <em>Soubor stavby</em> je celá stavba pro mod Litematica nebo pro příkaz <code>/place</code>. Výšky schodů, vodu i řadu bloků nad mapou spočítá sám, mapa ze stavby vyjde stejně jako náhled.</li>
         <li>Bloky se značkou ⇄ jdou v seznamu vyměnit: po kliknutí nabídne jiné bloky se stejnou barvou na mapě, třeba březová prkna místo písku nebo koberce místo vlny. Volba platí pro všechny mapy v tomhle prohlížeči a projeví se v seznamu, v kopírovaném textu i v souboru stavby. Každý nabízený blok je vyzkoušený na mapě ve hře.</li>

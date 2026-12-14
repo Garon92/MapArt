@@ -521,34 +521,126 @@ test('offline (sw.js) má uložené všechno, co stránka načítá: moduly, vl�
   assert.deepEqual(extra, [], `sw.js má v CORE navíc (soubor už stránka nenačítá): ${extra.join(', ')}`);
 });
 
-test('dlaždice šablon v index.html odpovídají šablonám v app.js (jinak by se úvodní stránka po načtení posunula)', async () => {
+test('galerie: 14 původních a 52 ilustrovaných šablon má vlastní ID a dostupnou kategorii', async () => {
+  const { templates } = await import('../js/templates.js');
   const { readFile } = await import('node:fs/promises');
-  const root = new URL('../', import.meta.url);
-  const html = await readFile(new URL('index.html', root), 'utf8');
-  const app = await readFile(new URL('js/app.js', root), 'utf8');
-  const tiles = [...html.matchAll(/<button class="template( wide)?" type="button" data-template="([\w-]+)" disabled><span class="template-ph"><\/span><span>([^<]+)<\/span><\/button>/g)]
-    .map((m) => [m[2], m[3], Boolean(m[1])]);
-  const list = app.slice(app.indexOf('const TEMPLATES = ['), app.indexOf('const templateState'));
-  const parts = list.split(/\n    id: /).slice(1); // každá šablona začíná řádkem s id
-  const tpls = parts.map((part) => {
-    const [, id, name] = part.match(/^'([\w-]+)', name: '([^']+)'/);
-    const cols = Number(part.match(/columns: (\d+)/)?.[1] ?? 1), rows = Number(part.match(/rows: (\d+)/)?.[1] ?? 1);
-    return [id, name, cols > rows];
-  });
-  assert.ok(tpls.length >= 6);
-  assert.deepEqual(tiles, tpls);
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const groups = {
+    classic: 'birthday xmas pf valentine easter mother invite diploma name base shop wanted warning signpost',
+    wishes: 'card-birthday card-invite card-gift card-rainbow card-icecream card-rocket',
+    holidays: 'card-xmas card-pf card-valentine card-easter card-mother card-pumpkin card-snowman',
+    animals: 'card-fox card-cat card-dog card-panda card-butterfly card-whale',
+    awards: 'card-diploma card-gem card-crown card-star card-medal',
+    landscapes: 'scene-sakura scene-waterfall scene-moonrise scene-skylands scene-mushrooms scene-dunes scene-aurora scene-lanterns scene-orbit scene-lagoon',
+    signs: 'sign-castle sign-bakery sign-potion sign-rail sign-harvest sign-mine sign-inn sign-port sign-shop sign-portal sign-paths',
+    events: 'sign-arcade sign-treasure sign-fishing sign-cinema sign-race sign-balloon sign-camp',
+  };
+  assert.equal(templates.length, 66);
+  assert.equal(new Set(templates.map((t) => t.id)).size, templates.length, 'ID se opakuje');
+  for (const [category, ids] of Object.entries(groups)) {
+    const actual = templates.filter((t) => t.category === category).map((t) => t.id);
+    assert.deepEqual(actual.sort(), ids.split(' ').sort(), category);
+  }
+  const categories = [...html.matchAll(/data-category="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(categories.sort(), ['all', 'favorites', ...Object.keys(groups)].sort());
+  for (const [, icon] of html.matchAll(/data-icon="([^"]+)"/g)) {
+    assert.ok(STICKERS.some((s) => s.id === icon), 'Neznámá ikona kategorie ' + icon);
+  }
+  for (const id of ['templates', 'template-tile', 'template-search', 'art-only', 'clear-filters']) {
+    assert.ok(html.includes('id="' + id + '"'), 'Chybí prvek galerie ' + id);
+  }
 });
 
-test('každá šablona má ilustraci a patří do jedné z nabízených kategorií', async () => {
-  const { readFile } = await import('node:fs/promises');
-  const load = (name) => readFile(new URL('../' + name, import.meta.url), 'utf8');
-  const [html, app, covers] = await Promise.all(['index.html', 'js/app.js', 'js/covers.js'].map(load));
-  const templates = [...app.matchAll(/id: '(\w+)', name: '[^']+', category: '(\w+)'/g)];
-  const ids = [...html.matchAll(/class="template(?: wide)?" type="button" data-template="(\w+)"/g)].map((m) => m[1]);
-  const categories = [...html.matchAll(/data-category="(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(templates.map((m) => m[1]), ids);
-  assert.deepEqual(new Set(templates.map((m) => m[2])), new Set(categories.filter((c) => c !== 'all')));
-  assert.deepEqual(new Set([...covers.matchAll(/case '(\w+)'/g)].map((m) => m[1])), new Set(ids));
+test('galerie: nápisy lze upravit a celé se vejdou na mapu včetně diakritiky a efektů', async () => {
+  const { templates } = await import('../js/templates.js');
+  const { missingChars, pixelTextMask } = await import('../js/pixelfont.js');
+  for (const tpl of templates) {
+    const { id, columns, category, focus } = tpl;
+    const st = tpl.make();
+    assert.ok(tpl.name.trim() && [1, 2].includes(columns), id);
+    assert.equal(st.columns ?? 1, columns, id);
+    assert.equal(st.rows ?? 1, 1, id);
+    const plain = category === 'landscapes' || (category === 'animals' && id !== 'card-dog');
+    assert.equal(st.texts.length === 0, plain, id);
+    if (focus != null && !plain) assert.ok(st.texts[focus], id + ' vybírá neexistující nápis');
+    const width = columns * MAP;
+    for (const t of st.texts) {
+      const label = id + ' – ' + t.text;
+      assert.ok(t.text.trim() && t.text.length <= 200 && colorOfByte(t.color), label);
+      assert.deepEqual(missingChars(t.text), [], label);
+      const m = pixelTextMask(t.text, t.size, t.align);
+      const left = Math.round((t.x ?? 0.5) * width) - Math.floor(m.w / 2);
+      const top = Math.round(t.y * MAP) - Math.floor(m.capBlock / 2) - m.capTop;
+      const after = t.effect === 'none' ? 0 : (t.effectSize ?? 1);
+      const before = t.effect === 'shadow' ? 0 : after;
+      assert.ok(m.mask.some(Boolean), label);
+      assert.ok(m.mask.every((on, i) => {
+        if (!on) return true;
+        const x = left + i % m.w, y = top + Math.floor(i / m.w);
+        return x >= before && x + after < width && y >= before && y + after < MAP;
+      }), label + ' přesahuje okraj mapy');
+    }
+  }
+});
+
+test('galerie: každá ilustrace vykreslí celý podklad v barvách map i bez nápisů', async () => {
+  const { templates } = await import('../js/templates.js');
+  const inks = new Map();
+  for (const { byte, rgb } of COLORS) {
+    inks.set('rgb(' + rgb.join(',') + ')', byte);
+    inks.set('#' + rgb.map((c) => c.toString(16).padStart(2, '0')).join(''), byte);
+  }
+  for (const tpl of templates.filter((t) => t.category !== 'classic')) {
+    const st = tpl.make();
+    assert.ok(st.pixelArt && st.dither === 'none', tpl.id);
+    const width = tpl.columns * MAP;
+    const pixels = new Uint8Array(width * MAP);
+    // Ilustrace používají jen fillRect. Stejně jako plátno ořízneme přesahy na okrajích.
+    tpl.art({
+      fillRect(x, y, w, h) {
+        const byte = inks.get(this.fillStyle);
+        assert.ok(byte && [x, y, w, h].every(Number.isFinite), tpl.id);
+        const left = Math.max(0, x), right = Math.min(width, x + w);
+        if (left >= right) return;
+        for (let row = Math.max(0, y); row < Math.min(MAP, y + h); row++) {
+          pixels.fill(byte, row * width + left, row * width + right);
+        }
+      },
+    });
+    assert.ok(!pixels.includes(0), tpl.id + ' má průhledná místa');
+    assert.ok(new Set(pixels).size > 1, tpl.id + ' má jen jednobarevné pozadí');
+  }
+});
+
+test('galerie: hledání v názvu, štítcích, kategorii i nápisech funguje bez diakritiky a bez ohledu na pořadí slov', async () => {
+  const { templates, matchesTemplate } = await import('../js/templates.js');
+  const find = (query, category = 'all') => templates.filter((t) => matchesTemplate(t, { query, category })).map((t) => t.id);
+  assert.equal(find('  ').length, templates.length);
+  assert.deepEqual(find('Polární záře'), ['scene-aurora']);
+  assert.deepEqual(find('  ZARE   polaRni '), ['scene-aurora']);
+  assert.deepEqual(find('tresne JAPONSKO krajina'), ['scene-sakura']);
+  assert.deepEqual(find('chleb CERSTVY'), ['sign-bakery']);
+  assert.deepEqual(find('zare chleb'), []);
+  assert.deepEqual(find('třešně', 'animals'), []);
+  assert.deepEqual(find('třešně', 'landscapes'), ['scene-sakura']);
+  assert.deepEqual(find('Vanoce', 'classic'), ['xmas']);
+});
+
+test('galerie: oblíbené, dotaz a volba Bez nápisů se navzájem omezují', async () => {
+  const { templates, matchesTemplate } = await import('../js/templates.js');
+  const favorites = new Set();
+  const find = (category, artOnly, query = '') => templates
+    .filter((t) => matchesTemplate(t, { category, query, artOnly, favorites })).map((t) => t.id).sort();
+  assert.deepEqual(find('favorites', false), []);
+  assert.equal(find('all', true).length, 52);
+  assert.deepEqual(find('classic', true), []);
+  for (const id of ['birthday', 'card-birthday', 'scene-sakura']) favorites.add(id);
+  assert.deepEqual(find('favorites', false), ['birthday', 'card-birthday', 'scene-sakura']);
+  assert.deepEqual(find('favorites', true), ['card-birthday', 'scene-sakura']);
+  assert.deepEqual(find('favorites', true, 'narozeniny'), ['card-birthday']);
+  favorites.delete('card-birthday');
+  assert.deepEqual(find('favorites', true, 'narozeniny'), []);
+  assert.deepEqual(find('favorites', false, 'narozeniny'), ['birthday']);
 });
 
 test('nabídka Úpravy odkazuje na náhled a všechny hlavní části panelu', async () => {
@@ -656,4 +748,31 @@ test('mapa do vlastního světa: soubor .dat, ZIP a příkaz /give', () => {
   const huge = giveCommand(100000, { name: 'Ž'.repeat(300) });
   assert.equal(huge.command, '/give @s filled_map[map_id=100000]');
   assert.ok(huge.cut);
+});
+
+test('předvolby převodu zachovají doladění a rozpoznají vlastní rozptyl', async () => {
+  const { PRESETS, presetOf, TONES, DITHER_HELP } = await import('../js/settings.js');
+  assert.deepEqual(Object.keys(PRESETS), ['photo', 'drawing', 'logo', 'pixel']);
+  for (const [k, preset] of Object.entries(PRESETS)) {
+    assert.ok(DITHERS.includes(preset.dither));
+    assert.equal(presetOf({ ...preset, ...TONES.vivid, strength: 30 }), k);
+    assert.equal(presetOf({ ...preset, pixelArt: !preset.pixelArt }), '');
+  }
+  assert.equal(presetOf({ dither: 'jjn', pixelArt: false }), '');
+  assert.deepEqual(Object.keys(DITHER_HELP).sort(), [...DITHERS].sort());
+  const rgba = new Uint8ClampedArray([80, 120, 241, 255]);
+  assert.deepEqual(adjust(rgba.slice(), TONES.original), rgba);
+  const mono = adjust(rgba.slice(), TONES.mono);
+  assert.equal(mono[0], mono[1]);
+  assert.equal(mono[1], mono[2]);
+});
+
+test('vlastní styl přenáší doladění, rozptyl a stavbu, obsah ani výřez mapy nemění', async () => {
+  const { styleOf, TONES } = await import('../js/settings.js');
+  const settings = { ...TONES.light, strength: 64, pixelArt: false, dither: 'jjn', mode: 'flat', blockset: 'wool', maxIds: 8 };
+  const map = { columns: 3, rows: 2, zoom: 2, offsetX: 0.1, rotate: 90, texts: [{ text: 'Pozdrav' }], background: 34, paint: [[0, 10, 10]], player: '', exclude: [9], recolor: [[10, 14]] };
+  const saved = styleOf({ ...settings, ...map });
+  assert.deepEqual(saved, settings);
+  assert.deepEqual(styleOf(saved), saved);
+  assert.deepEqual({ ...map, ...styleOf({ ...settings, columns: 1, texts: [] }) }, { ...map, ...settings });
 });

@@ -8,7 +8,8 @@ import { pixelTextMask, missingChars, glyph, SYMBOL_GROUPS, LINE, CAP } from './
 import { LAYER, encodeLayer, decodeLayer, line, region, ellipse, rectOutline, constrain } from './paint.js';
 import { STICKERS, STICKER_SIZE } from './stickers.js';
 import { frontView, looksSlim, findSkin } from './skin.js';
-import { templateCover } from './covers.js';
+import { PRESETS, presetOf, TONES, TUNING, DITHER_HELP, styleOf } from './settings.js';
+import { templates, matchesTemplate } from './templates.js';
 import { sampleLandscape } from './sample.js';
 import { qrEncode, QR_RECOVERY } from './qr.js';
 import * as store from './store.js';
@@ -755,6 +756,7 @@ function compose() {
   const sm = setMap(state); // sada bloků: nic, co vynechává, nezůstane ani v pozadí, nápisech a úpravách
   if (sm) for (let i = 0; i < bytes.length; i++) bytes[i] = sm[bytes[i]];
   result = { W, H, bytes, rgba: bytesToRgba(bytes), orig: base.orig, boxes: base.boxes, exts: base.exts ?? [], counts: colorCounts(bytes) };
+  queuePresetPreviews();
   syncCutoutHint();
   syncFit();
   drawView();
@@ -768,7 +770,7 @@ function compose() {
 /** Kolik druhů bloků mapa opravdu má (u omezení počtu druhů). */
 function updateLimitHint() {
   const hint = $('#maxblocks-hint');
-  hint.hidden = !state.maxIds || !result;
+  hint.hidden = !source || !state.maxIds || !result;
   if (hint.hidden) return;
   const ids = new Set();
   for (const b of result.counts.keys()) if (b >= 4) ids.add(b >> 2);
@@ -1653,6 +1655,7 @@ function placeTextEdit(box, s, cw, ch) {
 function editText(i) {
   const area = $(`.text-card[data-i="${i}"] textarea`);
   if (!area) return;
+  if (selected !== i) select(i);
   $('#texts-section').open = true;
   area.focus({ preventScroll: true });
   area.setSelectionRange(0, area.value.length);
@@ -2756,7 +2759,7 @@ let archiveTimer = 0;
 // Mapa ze šablony nebo ukázka, na kterou se ještě nesáhlo, se do Rozdělaných neukládá: stejná jde
 // jedním klepnutím otevřít znovu a seznam by se plnil nezměněnými přáními, prázdnými kresbami „Bez názvu“
 // a ukázkovými krajinami.
-const untouchedStart = () => (fromStart === 'sample' ? source?.name === SAMPLE_NAME : fromStart === 'template' && !source)
+const untouchedStart = () => (fromStart === 'sample' ? source?.name === SAMPLE_NAME : fromStart === 'template')
   && !past.length && snapshot() === snap && source === snapSrc;
 function scheduleArchive() {
   clearTimeout(archiveTimer);
@@ -3184,6 +3187,7 @@ function frameLayout(c, r) {
 }
 
 function updateSizeHint() {
+  $('#size-state').textContent = `${state.columns} × ${state.rows}`;
   const n = state.columns * state.rows;
   const W = state.columns * MAP, H = state.rows * MAP;
   $('#size-hint').textContent = n === 1
@@ -3230,35 +3234,36 @@ function syncPanel() {
   $('#cutoutTol').value = state.cutoutTol;
   setOutput('cutoutTol', String(state.cutoutTol));
   $('#flip').setAttribute('aria-pressed', String(state.flip));
-  for (const id of ['brightness', 'contrast', 'saturation']) {
-    $(`#${id}`).value = state[id];
-    setOutput(id, signed(state[id]));
-  }
-  $('#strength').value = state.strength;
-  setOutput('strength', `${state.strength} %`);
-  $('#sharpen').value = state.sharpen;
-  setOutput('sharpen', `${state.sharpen} %`);
+  syncSliders();
+  showTuning();
+  $('#adjust-label').textContent = source ? 'Styl a barvy' : 'Paleta a bloky';
+  $('#jump-section option[value="adjust-section"]').textContent = $('#adjust-label').textContent;
+  $('#maxblocks-field').hidden = !source;
   $('#mode').value = state.mode;
   $('#blockset').value = state.blockset;
   $('#maxblocks').value = String(state.maxIds);
   // počty barev v nabídce palety podle sady bloků
   const kept = BASE_COLORS.filter(([id]) => setAllows(state.blockset, id)).length;
-  for (const o of $('#mode').options) o.textContent = PALETTE_MODES[o.value].label.replace(/\(\d+\)$/, `(${kept * PALETTE_MODES[o.value].shades.length})`);
+  for (const o of $('#mode').options) {
+    const n = kept * PALETTE_MODES[o.value].shades.length;
+    o.textContent = `${MODE_LABELS[o.value]} · ${n} barev`;
+  }
+  $('#mode-hint').textContent = {
+    all: 'Nejvěrnější barvy pro hotovou mapu. Nejtmavší odstín nejde postavit z bloků.',
+    staircase: 'Tři odstíny z jednoho bloku díky rozdílům ve výšce. Hodí se pro detailní obrázky.',
+    flat: 'Všechny bloky v jedné výšce. Nejsnazší stavba, každý blok má jediný odstín.',
+  }[state.mode];
   const setHint = {
     common: 'Mapa vynechá barvy, které jdou postavit jen z bloků z devíti drahých surovin: železo, surové železo, zlato, diamant, smaragd, lapis a redstone.',
     wool: 'Mapa použije jen 16 barev vlny. Postavíš ji z vlny nebo z koberců (ze 2 vln jsou 3 koberce, vybereš je v seznamu Bloky na stavbu).',
   }[state.blockset];
   $('#blockset-hint').hidden = !setHint;
   $('#blockset-hint').textContent = setHint ?? '';
-  // zavřený řádek Pro stavbu z bloků ukazuje, co je nastavené
-  const modeShort = { all: 'všechny barvy', staircase: 'tři odstíny', flat: 'jeden odstín' }[state.mode];
-  const setShort = { common: 'bez drahých bloků', wool: 'jen vlna' }[state.blockset];
-  const maxShort = state.maxIds ? `nejvýš ${state.maxIds} druhů` : '';
-  $('#build-opts-state').textContent = `(${[modeShort, setShort, maxShort].filter(Boolean).join(', ')})`;
-  $('#build-opts').classList.toggle('changed', state.mode !== 'all' || state.blockset !== 'all' || state.maxIds > 0);
+  const building = state.mode !== 'all' || state.blockset !== 'all' || state.maxIds > 0;
+  $('[data-tuning="build-opts"]').classList.toggle('changed', building);
+  $('#reset-build').disabled = !building;
   updateLimitHint();
   $('#dither').value = state.dither;
-  $('#strength-field').hidden = !DOTTED(state.dither);
   syncPreset();
   $('#bg-none').setAttribute('aria-pressed', String(state.background < 0));
   $('#bg-color').setAttribute('aria-pressed', String(state.background >= 0));
@@ -3345,7 +3350,7 @@ $('#center').addEventListener('click', () => {
   requestRender();
   changed();
 });
-$('#pixel-art').addEventListener('change', (e) => { state.pixelArt = e.target.checked; syncPreset(); requestRender(); changed(); });
+$('#pixel-art').addEventListener('change', (e) => applyAdjust({ pixelArt: e.target.checked }));
 $('#cutout').addEventListener('change', (e) => {
   state.cutout = e.target.checked;
   $('#cutout-opts').hidden = !state.cutout;
@@ -3410,10 +3415,13 @@ function autoAdjust() {
 }
 
 function applyAdjust(values) {
+  if (Object.entries(values).every(([k, v]) => state[k] === v)) return;
+  commit(); // oddělit předchozí posouvání od volby stylu i při rychlém přepínání
   Object.assign(state, values);
   syncPanel();
   requestRender();
-  changed();
+  commit();
+  scheduleSave();
 }
 
 $('#auto-adjust').addEventListener('click', () => {
@@ -3427,15 +3435,77 @@ $('#auto-adjust').addEventListener('click', () => {
   if (v.sharpen) parts.push(`ostrost ${v.sharpen} %`);
   toast(`Doladěno: ${parts.join(', ')}.`, { action: { label: 'Vrátit', run: undo } });
 });
-$('#reset-adjust').addEventListener('click', () => applyAdjust({ brightness: 0, contrast: 0, saturation: 0, sharpen: 0 }));
+$('#reset-adjust').addEventListener('click', () => { applyAdjust(TONES.original); $('#tone-hint').textContent = toneHelp; });
+$('#mode').addEventListener('change', (e) => applyAdjust({ mode: e.target.value }));
+$('#blockset').addEventListener('change', (e) => applyAdjust({ blockset: e.target.value }));
+$('#maxblocks').addEventListener('change', (e) => applyAdjust({ maxIds: Number(e.target.value) }));
+$('#dither').addEventListener('change', (e) => applyAdjust({ dither: e.target.value }));
+
+// ---------- styl a barvy ----------
+const MODE_LABELS = { all: 'Do souboru', staircase: 'Stavba do schodů', flat: 'Plochá stavba' };
+const DOTTED = (d) => d !== 'none' && d !== 'clean';
+let tuningTab = 'tones';
+function showTuning() {
+  const tab = source ? tuningTab : 'build-opts';
+  for (const b of $$('[data-tuning]')) {
+    const active = b.dataset.tuning === tab;
+    b.setAttribute('aria-pressed', String(active));
+    document.getElementById(b.dataset.tuning).hidden = !active;
+  }
+}
+for (const b of $$('[data-tuning]')) b.addEventListener('click', () => {
+  tuningTab = b.dataset.tuning;
+  showTuning();
+});
+
+const sliders = new Map();
+for (const [id, [label, hint]] of Object.entries(TUNING)) {
+  const row = document.createElement('div');
+  row.className = 'tuner';
+  const min = id === 'sharpen' || id === 'strength' ? 0 : -100;
+  const desc = id === 'strength' ? 'dither-hint' : 'tone-hint';
+  row.innerHTML = `
+    <label for="${id}">${label}</label>
+    <input type="range" id="${id}" min="${min}" max="100" step="1" aria-describedby="${desc}">
+    <input type="number" min="${min}" max="100" step="1" aria-label="${label} číselně">
+    <button class="icon-btn" type="button" aria-label="${label} – vrátit výchozí hodnotu" title="Vrátit na ${SLIDER_DEFAULTS[id]}">
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2.5 9"/></svg>
+    </button>`;
+  $(id === 'strength' ? '#strength-field' : '#sliders').append(row);
+  const number = $('input[type=number]', row);
+  const range = $('input[type=range]', row);
+  const reset = $('button', row);
+  sliders.set(id, { row, range, number, reset });
+  const focusHint = () => { $('#' + desc).textContent = hint; };
+  row.addEventListener('focusin', focusHint);
+  row.addEventListener('pointerdown', focusHint);
+  if (id === 'strength') row.addEventListener('focusout', () => { $('#dither-hint').textContent = DITHER_HELP[state.dither]; });
+  function setValue(value) {
+    range.value = value;
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  reset.addEventListener('click', () => setValue(SLIDER_DEFAULTS[id]));
+  number.addEventListener('input', () => {
+    if (number.value && number.validity.valid) setValue(number.value);
+  });
+  number.addEventListener('change', () => {
+    if (number.value) setValue(number.value);
+    number.value = range.value;
+  });
+  number.addEventListener('keydown', (e) => { if (e.key === 'Enter') number.blur(); });
+  number.addEventListener('blur', () => { number.value = range.value; });
+}
+
 for (const id of Object.keys(SLIDER_DEFAULTS)) {
   const input = $(`#${id}`);
   input.addEventListener('input', (e) => {
     state[id] = Number(e.target.value);
-    setOutput(id, sliderText(id, state[id]));
+    if (id === 'cutoutTol') setOutput(id, sliderText(id, state[id]));
+    else { syncSliders(); if (id === 'strength') syncPreset(); }
     requestRender();
     changed();
   });
+  input.addEventListener('change', commit);
   // dvojklik vrátí výchozí hodnotu
   input.addEventListener('dblclick', () => {
     input.value = SLIDER_DEFAULTS[id];
@@ -3443,45 +3513,181 @@ for (const id of Object.keys(SLIDER_DEFAULTS)) {
   });
   input.title = 'Dvojklik vrátí výchozí hodnotu';
 }
-$('#mode').addEventListener('change', (e) => { state.mode = e.target.value; syncPanel(); requestRender(); changed(); });
-$('#blockset').addEventListener('change', (e) => { state.blockset = e.target.value; syncPanel(); requestRender(); changed(); });
-$('#maxblocks').addEventListener('change', (e) => { state.maxIds = Number(e.target.value); syncPanel(); requestRender(); changed(); });
-$('#dither').addEventListener('change', (e) => {
-  state.dither = e.target.value;
-  $('#strength-field').hidden = !DOTTED(state.dither);
-  syncPreset();
-  requestRender();
-  changed();
-});
 
-// ---------- druh obrázku: hotová nastavení převodu jedním klepnutím ----------
-// Každý obrázek chce jiný převod (fotka tečky, kresba čisté plochy, pixel art bod po bodu),
-// tlačítka v části Obrázek je přepnou bez hledání v rozptylu. Síla teček je jen doladění druhu.
-const PRESETS = {
-  photo: { dither: 'floyd', pixelArt: false, hint: 'Barvy, které mapa nemá, se složí z teček. Nejvěrnější pro fotky.' },
-  drawing: { dither: 'smart', pixelArt: false, hint: 'Plochy zůstanou čisté, tečky jen v plynulých přechodech, kde by jinak vznikly pruhy.' },
-  logo: { dither: 'clean', pixelArt: false, hint: 'Žádné tečky, každá plocha jednou barvou. Plynulé přechody budou stupňovité.' },
-  pixel: { dither: 'none', pixelArt: true, hint: 'Bod obrázku je bod mapy: ostré pixely bez teček. Na malé obrázky a skiny.' },
-};
-/** Rozptyl, u kterého má smysl síla teček. */
-function DOTTED(d) { return d !== 'none' && d !== 'clean'; }
-const presetOf = (st) => Object.keys(PRESETS).find((k) => PRESETS[k].dither === st.dither && PRESETS[k].pixelArt === st.pixelArt) ?? '';
+function syncSliders() {
+  for (const [id, { row, range, number, reset }] of sliders) {
+    const value = state[id];
+    range.value = value;
+    range.setAttribute('aria-valuetext', sliderText(id, value));
+    if (number.valueAsNumber !== value) number.value = value;
+    reset.disabled = value === SLIDER_DEFAULTS[id];
+    row.classList.toggle('changed', !reset.disabled);
+    const start = range.min === '0' ? 0 : 50;
+    const end = range.min === '0' ? value : 50 + value / 2;
+    range.style.setProperty('--start', Math.min(start, end) + '%');
+    range.style.setProperty('--end', Math.max(start, end) + '%');
+  }
+  const matches = (tone) => Object.entries(TONES[tone]).every(([k, v]) => state[k] === v);
+  for (const b of $$('[data-tone]')) b.setAttribute('aria-pressed', String(matches(b.dataset.tone)));
+  $('#reset-adjust').disabled = matches('original');
+  $('[data-tuning="tones"]').classList.toggle('changed', !matches('original'));
+}
+
+const toneHelp = 'Vyzkoušej vzhled nebo posuň jezdec. Šipka u hodnoty vrátí jen tuhle úpravu.';
+for (const b of $$('[data-tone]')) b.addEventListener('click', () => {
+  applyAdjust(TONES[b.dataset.tone]);
+  $('#tone-hint').textContent = 'Tento vzhled můžeš dál doladit. Zpět vrátí předchozí hodnoty.';
+});
+$('#reset-build').addEventListener('click', () => applyAdjust({ mode: 'all', blockset: 'all', maxIds: 0 }));
+for (const [id, { label, hint }] of Object.entries(PRESETS)) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.dataset.preset = id;
+  b.title = hint;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  c.setAttribute('aria-hidden', 'true');
+  b.append(c, label);
+  b.addEventListener('click', () => applyPreset(id));
+  $('.preset-seg').append(b);
+}
+
 function syncPreset() {
   const cur = presetOf(state);
-  $$('[data-preset]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.preset === cur)));
-  const name = ditherLabel($('#dither').selectedOptions[0]?.textContent.trim() ?? '')[0];
-  $('#preset-hint').textContent = cur ? PRESETS[cur].hint : `Vlastní nastavení: rozptyl „${name}“${state.pixelArt ? ' a ostré pixely' : ''}.`;
+  for (const b of $$('[data-preset]')) b.setAttribute('aria-pressed', String(b.dataset.preset === cur));
+  $('#style-state').textContent = source ? PRESETS[cur]?.label ?? 'Vlastní' : '';
+  $('#preset-hint').textContent = cur ? PRESETS[cur].hint
+    : `Vlastní rozptyl · ${ditherLabel($('#dither').selectedOptions[0].textContent)[0]}${state.pixelArt ? ' · ostré pixely' : ''}`;
+  $('#dither-hint').textContent = $('#strength-field').contains(document.activeElement) ? TUNING.strength[1] : DITHER_HELP[state.dither];
+  $('#strength-field').hidden = !DOTTED(state.dither);
+  $('[data-tuning="pattern"]').classList.toggle('changed', !cur || (DOTTED(state.dither) && state.strength !== SLIDER_DEFAULTS.strength));
 }
+
 function applyPreset(k) {
-  if (presetOf(state) === k) return;
-  state.dither = PRESETS[k].dither;
-  state.pixelArt = PRESETS[k].pixelArt;
-  state.strength = defaults().strength; // hotový druh = i výchozí síla teček
-  syncPanel();
-  requestRender();
-  changed();
+  const { dither, pixelArt } = PRESETS[k];
+  applyAdjust({ dither, pixelArt, strength: SLIDER_DEFAULTS.strength });
 }
-$$('[data-preset]').forEach((b) => b.addEventListener('click', () => applyPreset(b.dataset.preset)));
+
+// Stejný detail ve všech čtyřech převodech. Aktualizuje se až po dokončení tahu,
+// abychom kvůli malým náhledům nebrzdili posun fotky nebo ladění posuvníků.
+let previewKey = '', previewTimer, detailCrop;
+function queuePresetPreviews() {
+  clearTimeout(previewTimer);
+  if (!source || !$('#adjust-section').open || !img || $('#viewer').hidden) return;
+  const key = recolorKey(img.key);
+  if (key === previewKey) return;
+  previewTimer = setTimeout(() => {
+    if (!source || !$('#adjust-section').open || $('#viewer').hidden || !isFresh() || key !== recolorKey(img.key)) return;
+    const s = 64;
+    // Při přepínání stylů má v náhledech zůstat stejný kousek obrázku.
+    const { columns, rows, fit, zoom, offsetX, offsetY, rotate, flip } = state;
+    const frame = [source.id, columns, rows, fit, zoom, offsetX, offsetY, rotate, flip].join('/');
+    if (frame !== detailCrop?.frame) detailCrop = { frame, ...ditherCrop(s) };
+    const { x, y } = detailCrop;
+    const samples = new Map();
+    for (const c of $$('.preset-seg canvas')) {
+      const { dither, pixelArt } = PRESETS[c.parentElement.dataset.preset];
+      const st = { ...state, dither, pixelArt, strength: SLIDER_DEFAULTS.strength };
+      if (!samples.has(pixelArt)) samples.set(pixelArt, ditherSample(st, x, y, s));
+      drawDetail(c, st, samples.get(pixelArt), x, y, s);
+    }
+    previewKey = key;
+  }, 100);
+}
+$('#adjust-section').addEventListener('toggle', queuePresetPreviews);
+
+// Pojmenované styly zůstávají na tomto zařízení. Při čtení platí stejné meze jako u souboru mapy.
+const STYLES_KEY = 'mapart:styles';
+const stylesDialog = $('#styles-dialog');
+const styleName = $('#style-name');
+const styleMessage = $('#style-message');
+const styles = new Map();
+try {
+  const entries = JSON.parse(localStorage.getItem(STYLES_KEY));
+  if (Array.isArray(entries)) for (const row of entries) {
+    if (typeof row?.name === 'string' && row.name.trim() && row.values) {
+      styles.set(row.name.slice(0, 40), styleOf(sanitize(styleOf(row.values))));
+    }
+  }
+} catch { /* soukromé okno */ }
+function saveStyles() {
+  try {
+    localStorage.setItem(STYLES_KEY, JSON.stringify([...styles].map(([name, values]) => ({ name, values }))));
+    return true;
+  } catch {
+    styleMessage.textContent = 'Prohlížeč nemůže styl uložit. Změny platí jen do zavření stránky.';
+    return false;
+  }
+}
+function listStyles() {
+  const list = $('#saved-styles');
+  list.replaceChildren();
+  for (const [name, values] of styles) {
+    const row = document.createElement('div');
+    row.className = 'row style-row';
+    const apply = document.createElement('button');
+    apply.className = 'btn';
+    apply.type = 'button';
+    const description = document.createElement('small');
+    const preset = PRESETS[presetOf(values)];
+    const tuned = Object.keys(TONES.original).some((key) => values[key]);
+    description.textContent = [preset?.label ?? ditherLabel($(`#dither option[value="${values.dither}"]`).textContent)[0],
+      tuned && 'doladěno', MODE_LABELS[values.mode], values.maxIds && `max. ${values.maxIds} druhů`].filter(Boolean).join(' · ');
+    apply.append(name, description);
+    apply.title = 'Použít styl';
+    apply.classList.toggle('current', Object.entries(values).every(([k, v]) => v === state[k]));
+    apply.addEventListener('click', () => {
+      stylesDialog.close();
+      applyAdjust(values);
+      toast(`Použit styl „${name}“.`);
+    });
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'btn small ghost';
+    del.textContent = 'Smazat';
+    del.setAttribute('aria-label', `Smazat styl ${name}`);
+    del.addEventListener('click', () => {
+      styles.delete(name);
+      listStyles();
+      if (saveStyles()) styleMessage.textContent = `Styl „${name}“ smazán. `;
+      const undoDelete = document.createElement('button');
+      undoDelete.type = 'button';
+      undoDelete.className = 'link-btn';
+      undoDelete.textContent = 'Vrátit';
+      undoDelete.addEventListener('click', () => {
+        styles.set(name, values);
+        listStyles();
+        if (saveStyles()) styleMessage.textContent = 'Styl obnoven.';
+        styleName.focus();
+      });
+      styleMessage.append(undoDelete);
+      undoDelete.focus();
+    });
+    row.append(apply, del);
+    list.append(row);
+  }
+}
+$('#my-styles').addEventListener('click', () => {
+  styleMessage.textContent = styles.size ? 'Vyber uložený styl pro tuhle mapu.' : '';
+  styleName.value = '';
+  listStyles();
+  stylesDialog.showModal();
+  styleName.focus();
+});
+$('#styles-dialog [data-close]').addEventListener('click', () => stylesDialog.close());
+$('#save-style').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = styleName.value.trim();
+  if (!name || styles.has(name)) {
+    styleMessage.textContent = name ? 'Tenhle název už jeden styl má. Zkus jiný.' : 'Napiš název stylu.';
+    styleName.select();
+    return;
+  }
+  styles.set(name, styleOf(state));
+  styleName.value = '';
+  listStyles();
+  if (saveStyles()) styleMessage.textContent = `Styl „${name}“ uložen. Kliknutím na název ho použiješ.`;
+});
 
 $('#bg-none').addEventListener('click', () => { state.background = -1; state.background2 = -1; syncPanel(); requestRender(); changed(); });
 $('#bg-color').addEventListener('click', () => {
@@ -3595,25 +3801,31 @@ async function openDitherCompare() {
   const at = ditherCrop(s);
   const st = structuredClone(state);
   const sample = ditherSample(st, at.x, at.y, s);
-  const W = st.columns * MAP, H = st.rows * MAP, bw = st.borderWidth;
-  const border = bw > 0 ? inModeOf(st.mode, st.borderColor) : -1;
-  const map = recolorMap(st);
   for (const c of grid.querySelectorAll('canvas')) {
     await new Promise((r) => setTimeout(r)); // dlaždice naskakují postupně, stránka zatím reaguje
     if (run !== ditherRun) return;
-    const bytes = quantize(sample.rgba, s, s, { ...quantizeOpts(st), dither: c.parentElement.dataset.d });
-    for (let y = 0; y < s; y++) {
-      for (let x = 0; x < s; x++) {
-        const i = y * s + x, gx = at.x + x, gy = at.y + y;
-        if (border >= 0 && (gx < bw || gy < bw || gx >= W - bw || gy >= H - bw)) bytes[i] = border;
-        else if (sample.rgba[i * 4 + 3] < 128 && sample.bg >= 0) bytes[i] = sample.bg;
-        else if (map) bytes[i] = map[bytes[i]];
-      }
-    }
-    c.width = c.height = s;
+    drawDetail(c, { ...st, dither: c.parentElement.dataset.d }, sample, at.x, at.y, s);
     c.style.width = c.style.height = `${s * 2}px`;
-    c.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), s, s), 0, 0);
   }
+}
+
+function drawDetail(c, st, sample, x0, y0, s) {
+  const W = st.columns * MAP, H = st.rows * MAP, bw = st.borderWidth;
+  const border = bw > 0 ? inModeOf(st.mode, st.borderColor) : -1;
+  const map = recolorMap(st);
+  const allowed = setMap(st);
+  const bytes = quantize(sample.rgba, s, s, quantizeOpts(st));
+  for (let y = 0; y < s; y++) {
+    for (let x = 0; x < s; x++) {
+      const i = y * s + x, gx = x0 + x, gy = y0 + y;
+      if (border >= 0 && (gx < bw || gy < bw || gx >= W - bw || gy >= H - bw)) bytes[i] = border;
+      else if (sample.rgba[i * 4 + 3] < 128 && sample.bg >= 0) bytes[i] = sample.bg;
+      else if (map) bytes[i] = map[bytes[i]];
+      if (allowed) bytes[i] = allowed[bytes[i]];
+    }
+  }
+  c.width = c.height = s;
+  c.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), s, s), 0, 0);
 }
 
 $('#dither-compare').addEventListener('click', openDitherCompare);
@@ -3693,6 +3905,7 @@ function rainbowCss() {
 function select(i) {
   selected = i;
   $$('.text-card').forEach((c) => c.classList.toggle('active', Number(c.dataset.i) === i));
+  $$('#text-layers button').forEach((b, n) => b.setAttribute('aria-pressed', String(n === i)));
   if (result) layoutView();
 }
 
@@ -3892,8 +4105,31 @@ function syncAlign(card, t) {
   $$('[data-align]', card).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.align === t.align)));
 }
 
+function syncLayer(i) {
+  const b = $('#text-layers').children[i];
+  if (!b) return;
+  const t = state.texts[i];
+  const text = t.text.trim().replace(/\s+/g, ' ');
+  b.textContent = t.font === 'qr' ? `QR · ${text}` : text || 'Bez textu';
+  b.title = b.textContent;
+  b.setAttribute('aria-label', `Upravit nápis ${i + 1} – ${b.textContent}`);
+}
+
 function renderTextCards() {
   $('#texts').replaceChildren(...state.texts.map(textCard));
+  $('#text-count').textContent = state.texts.length || '';
+  const layers = $('#text-layers');
+  layers.hidden = state.texts.length < 2;
+  layers.replaceChildren();
+  if (!layers.hidden) state.texts.forEach((t, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn small';
+    b.setAttribute('aria-pressed', String(i === selected));
+    b.addEventListener('click', () => editText(i));
+    layers.append(b);
+    syncLayer(i);
+  });
   syncFit();
   // nad limit by se nápisy po uložení ztratily: přidat a kopírovat jde, jen dokud je místo
   const full = state.texts.length >= MAX_TEXTS;
@@ -4039,6 +4275,7 @@ function syncFit() {
     if (box.dataset.k === key) return;
     box.dataset.k = key;
     box.hidden = !issue;
+    $('#text-layers').children[i]?.classList.toggle('cut', Boolean(issue));
     const live = $('.fit-live', card);
     if (!issue) { live.textContent = ''; return; }
     const canShrink = issue.kind !== 'out' && t.size > FONTS[t.font].min;
@@ -4078,6 +4315,7 @@ $('#texts').addEventListener('input', (e) => {
   if (!t || !k) return;
   if (k === 'text') {
     t.text = e.target.value;
+    syncLayer(i);
     syncAlign(e.target.closest('.text-card'), t);
     syncMissing(e.target.closest('.text-card'), t);
   }
@@ -4178,6 +4416,7 @@ $('#texts').addEventListener('click', (e) => {
       if (!w) return;
       Object.assign(t, { text: w.text, x: w.x, y: w.y });
       $('textarea', card).value = t.text;
+      syncLayer(i);
       syncAlign(card, t);
     }
     moveInside(t, W, H); // menší nebo zalomený nápis se může vejít, jen když se posune
@@ -4753,7 +4992,7 @@ function blockRows() {
   const cols = result.W / MAP, maps = cols * (result.H / MAP), one = blocksMap >= 0;
   const sh = shulkersText(total);
   let hint = `${one ? `Mapa ${blocksMap + 1}: ` : 'Celkem '}${fmtN(total)} bloků, to je ${stacks(total)}${sh ? ` (${sh})` : ''}. ${northNote(one, cols)}`;
-  if (darkest) hint += ` ${fmtN(darkest)} ${plural(darkest, 'bod má', 'body mají', 'bodů má')} nejtmavší odstín, ten postavit nejde: přepni paletu na Tři odstíny (Barvy → Pro stavbu z bloků) nebo to nabídne tlačítko Jak postavit.`;
+  if (darkest) hint += ` ${fmtN(darkest)} ${plural(darkest, 'bod má', 'body mají', 'bodů má')} nejtmavší odstín, ten postavit nejde. V nabídce Jak postavit vyber Tři odstíny (schody).`;
   else if (state.mode !== 'flat') hint += ' Odstín dělá výška: blok výš než soused na severu je světlejší, níž tmavší.';
   if (maps > 1 && !one) hint += ` Seznam je za všech ${maps} map dohromady, jednu mapu vybereš nahoře.`;
   if (items.some(({ c }) => blockChoices(c.id).length > 1)) hint += ` Bloky se značkou ⇄ jdou vyměnit za jiné se stejnou barvou, ${TOUCH ? 'klepni' : 'klikni'} na ně.`;
@@ -4885,7 +5124,8 @@ for (const summary of $$('#panel > details > summary')) {
 // sbalené a rozbalené části panelu si prohlížeč pamatuje
 const SECTIONS_KEY = 'mapart-sections';
 const sectionMemory = () => { try { return JSON.parse(localStorage.getItem(SECTIONS_KEY) || '{}'); } catch { return {}; } };
-for (const d of $$('#panel > details[id], #build-opts')) {
+for (const d of $$('#panel > details[id]')) {
+  if (d.id === 'adjust-section') continue; // při otevření se řídí tím, zda mapa obsahuje obrázek
   const open = sectionMemory()[d.id];
   if (typeof open === 'boolean') d.open = open;
   d.addEventListener('toggle', () => {
@@ -6183,15 +6423,15 @@ async function openImage(file, { grid = null, message = '' } = {}) {
   showEditor();
   syncPanel();
   render();
+  if (prev && !prev.source) $('#adjust-section').open = true;
   // v rozdělané mapě je výměna obrázku krok v historii: Zpět vrátí předchozí obrázek i s kresbou
   if (prev) commit(); else resetHistory();
   saveNow();
   // hláška vždy řekne, jaký druh se vybral: když nesedí, dítě ví, co přepnout
-  const NAMES = { photo: 'Fotka', drawing: 'Kresba', logo: 'Logo', pixel: 'Pixel art' };
   const note = look.empty ? 'je celý průhledný, na mapách z něj nic nebude'
     : kind === 'pixel' ? 'je malý, vybral jsem druh Pixel art (ostré pixely, bez teček)'
     : kind === 'photo' ? 'vypadá jako fotka, vybral jsem druh Fotka'
-    : kind ? `vypadá jako kresba nebo logo, vybral jsem druh ${NAMES[kind]}` : '';
+    : kind ? `vypadá jako kresba nebo logo, vybral jsem druh ${PRESETS[kind].label}` : '';
   // kresbu s přechody od fotky poznat nejde: bez rozdělané mapy hláška nabídne Kresbu jedním klepnutím
   const tryDrawing = {
     action: {
@@ -6277,7 +6517,7 @@ async function openSample() {
   resetHistory();
   fromStart = 'sample';
   saveNow();
-  toast(`Ukázka na ${columns} × 2 mapách. Zkus změnit barvy nebo přidat nápis v nabídce Úpravy.`);
+  toast(`Ukázka na ${columns} × 2 mapách. Vyzkoušej vyladění barev v části Styl a barvy.`);
 }
 $('#sample-btn').addEventListener('click', () => {
   openSample().catch((err) => toast(openError(err), { error: true }));
@@ -6735,7 +6975,7 @@ async function useSkin(rawName, bedrock, part, label) {
   const st = prev ? sanitize(JSON.parse(prev.state)) : defaults();
   const before = prev && /^skin-(.+)\.png$/.exec(source?.name ?? '')?.[1];
   Object.assign(st, { fit: 'contain', rotate: 0, flip: false, pixelArt: true, dither: 'none', paint: [] });
-  if (st.background < 0) st.background = C.sky;
+  if (st.background < 0) st.background = 70; // světle modrá
   if (label) {
     // jméno nahradí to ze šablony nebo z minulé postavičky, jinak přibude dole
     const W = st.columns * MAP;
@@ -6746,7 +6986,7 @@ async function useSkin(rawName, bedrock, part, label) {
       if (named.font === 'pixel') named.size = fit(named.size);
     } else {
       const size = fit(Math.max(1, Math.min(12, Math.min(st.columns, st.rows) * 2)));
-      st.texts.push({ ...newText(), text: name, size, x: 0.5, y: 0.9, color: C.snow, effect: 'outline', effectColor: C.black });
+      st.texts.push({ ...newText(), text: name, size, x: 0.5, y: 0.9, color: WHITE, effect: 'outline', effectColor: BLACK });
     }
   }
   let view = frontView(skin, { part, slim: slim ?? looksSlim(skin) });
@@ -6824,161 +7064,171 @@ function stackFigure(st, fw, fh) {
 }
 
 // ---------- šablony ----------
-// Barvy jsou bajty mapy (id × 4 + odstín, viz js/palette.js).
-const C = { snow: 34, black: 118, sand: 10, parchment: 9, quartz: 58, pink: 82, red: 114, gold: 122, leaves: 28, brown: 106, blue: 102, sky: 70, purple: 98, oak: 54, yellow: 74, diamond: 126, night: 100 };
-const T = (text, y, size, color, more = {}) => ({ text, y, size, color, effect: 'none', ...more });
-// PF (pour féliciter) na příští rok, v listopadu a prosinci už na ten nový
-const pfYear = () => { const d = new Date(); return d.getFullYear() + (d.getMonth() >= 10 ? 1 : 0); };
-const TEMPLATES = [
-  {
-    id: 'birthday', name: 'Narozeniny', category: 'greetings',
-    make: () => ({
-      background: C.quartz, borderWidth: 3, borderColor: C.pink,
-      texts: [T('♥', 0.2, 2, C.red), T('Všechno\nnejlepší!', 0.48, 2, C.red, { fill: 'rainbow', effect: 'outline', effectColor: C.black }), T('Jméno', 0.8, 2, C.black)],
-    }),
-  },
-  {
-    id: 'xmas', name: 'Vánoce', category: 'greetings',
-    make: () => ({
-      background: C.leaves, borderWidth: 3, borderColor: C.gold,
-      texts: [T('★ ★ ★', 0.18, 2, C.gold), T('Veselé\nVánoce', 0.5, 2, C.snow, { effect: 'shadow', effectColor: C.black }), T('Jméno', 0.83, 2, C.gold)],
-    }),
-  },
-  {
-    id: 'pf', name: 'Nový rok', category: 'greetings',
-    make: () => ({
-      background: C.night, borderWidth: 2, borderColor: C.snow,
-      texts: [T('❄ ❄ ❄', 0.18, 2, C.snow), T(`PF ${pfYear()}`, 0.5, 3, C.gold, { fill: 'gradient', color2: 150, effect: 'shadow', effectColor: C.black }), T('Jméno', 0.82, 2, C.snow)],
-    }),
-  },
-  {
-    id: 'valentine', name: 'Valentýn', category: 'greetings',
-    make: () => ({
-      background: C.pink, borderWidth: 3, borderColor: C.red,
-      texts: [T('♥ ♥ ♥', 0.2, 2, C.red), T('Pro tebe', 0.5, 2, C.snow, { effect: 'outline', effectColor: C.red }), T('Jméno', 0.8, 2, C.red)],
-    }),
-  },
-  {
-    id: 'easter', name: 'Velikonoce', category: 'greetings',
-    make: () => ({
-      background: C.sky, borderWidth: 3, borderColor: C.yellow,
-      texts: [T('🥚 🐰 🥚', 0.18, 2, C.red, { fill: 'rainbow' }), T('Veselé\nVelikonoce', 0.5, 2, C.snow, { effect: 'outline', effectColor: C.blue }), T('Jméno', 0.83, 2, C.blue)],
-    }),
-  },
-  {
-    id: 'mother', name: 'Den matek', category: 'greetings',
-    make: () => ({
-      background: C.quartz, borderWidth: 3, borderColor: C.purple,
-      texts: [T('✿ ♥ ✿', 0.18, 2, C.pink), T('Pro\nmaminku', 0.5, 2, C.purple, { effect: 'shadow', effectColor: C.pink }), T('Jméno', 0.83, 2, C.black)],
-    }),
-  },
-  {
-    id: 'invite', name: 'Pozvánka', category: 'other', focus: 2,
-    make: () => ({
-      background: C.purple, borderWidth: 3, borderColor: C.gold,
-      texts: [T('🎁 🎂 🎁', 0.14, 2, C.red, { fill: 'rainbow' }), T('POZVÁNKA', 0.35, 2, C.gold, { fill: 'gradient', color2: 150, effect: 'shadow', effectColor: C.black }),
-        T('na oslavu', 0.52, 1, C.snow), T('Kde: na základně', 0.7, 1, C.snow), T('Kdy: v sobotu', 0.82, 1, C.snow)],
-    }),
-  },
-  {
-    id: 'diploma', name: 'Diplom', category: 'other',
-    make: () => ({
-      background: C.sand, borderWidth: 2, borderColor: C.brown,
-      texts: [T('DIPLOM', 0.17, 2, C.red), T('pro', 0.36, 1, C.black), T('Jméno', 0.52, 2, C.black), T('za skvělou\nstavbu', 0.78, 1, C.brown)],
-    }),
-  },
-  {
-    id: 'name', name: 'Jmenovka', category: 'signs',
-    make: () => ({
-      columns: 2, background: C.blue, borderWidth: 2, borderColor: C.snow,
-      texts: [T('Jméno', 0.5, 6, C.snow, { effect: 'outline', effectColor: C.black })],
-    }),
-  },
-  {
-    id: 'base', name: 'Základna', category: 'signs',
-    make: () => ({
-      columns: 2, background: C.oak, borderWidth: 3, borderColor: C.brown,
-      texts: [T('⌂ ZÁKLADNA ⌂', 0.26, 1, C.gold, { fill: 'gradient', color2: 150, effect: 'outline', effectColor: C.black }), T('Jméno', 0.62, 4, C.snow, { effect: 'outline', effectColor: C.black })],
-    }),
-  },
-  {
-    // focus = nápis, který se po otevření šablony vybere k přepsání (jinak „Jméno“)
-    id: 'shop', name: 'Obchod', category: 'signs', focus: 1,
-    make: () => ({
-      background: C.oak, borderWidth: 3, borderColor: C.brown,
-      texts: [T('PRODÁM', 0.18, 2, C.gold, { effect: 'outline', effectColor: C.black }), T('Mrkev', 0.49, 2, C.snow, { effect: 'outline', effectColor: C.black }), T('za 1 diamant', 0.8, 1, C.diamond, { effect: 'shadow', effectColor: C.black })],
-    }),
-  },
-  {
-    // figure = uprostřed je místo pro postavičku hráče ze skinu (dlaždice ji naznačí, hláška nabídne)
-    id: 'wanted', name: 'Hledá se', category: 'other', figure: true,
-    make: () => ({
-      background: C.parchment, borderWidth: 3, borderColor: C.brown,
-      texts: [T('HLEDÁ SE', 0.14, 2, C.red), T('Jméno', 0.72, 2, C.black), T('Odměna: 5 diamantů', 0.87, 1, C.brown)],
-    }),
-  },
-  {
-    id: 'warning', name: 'Pozor', category: 'signs', focus: 1,
-    make: () => ({
-      background: C.yellow, borderWidth: 4, borderColor: C.black,
-      texts: [T('POZOR!', 0.28, 3, C.black), T('Soukromý\npozemek', 0.68, 2, C.black)],
-    }),
-  },
-  {
-    id: 'signpost', name: 'Rozcestník', category: 'signs', focus: 0,
-    make: () => ({
-      background: C.brown, borderWidth: 3, borderColor: C.oak,
-      texts: [T('← Vesnice', 0.24, 2, C.snow, { effect: 'shadow', effectColor: C.black }), T('↑ Důl', 0.5, 2, C.gold, { effect: 'shadow', effectColor: C.black }),
-        T('Farma →', 0.76, 2, C.snow, { effect: 'shadow', effectColor: C.black })],
-    }),
-  },
-];
+const templateSearch = $('#template-search');
+const artOnly = $('#art-only');
+const categoryButtons = $$('.filters button');
+const favorites = new Set();
+const FAVORITES_KEY = 'mapart:favorite-templates';
+try {
+  const saved = JSON.parse(localStorage.getItem(FAVORITES_KEY));
+  if (Array.isArray(saved)) for (const t of templates) if (saved.includes(t.id)) favorites.add(t.id);
+} catch { /* i bez úložiště fungují srdíčka po dobu návštěvy */ }
 
-/** Dlaždice Hledá se: šedý obrys postavičky uprostřed, ať je vidět, kam přijde hledaný hráč. */
-function drawFigureHint(ctx) {
-  ctx.fillStyle = 'rgb(0 0 0 / .3)';
-  ctx.fillRect(56, 34, 16, 16); // hlava
-  ctx.fillRect(56, 51, 16, 26); // tělo
-  ctx.fillRect(47, 51, 8, 24); ctx.fillRect(73, 51, 8, 24); // ruce
-}
+let category = 'all';
+let lastTemplate = null;
+const templateTiles = new Map();
+const illustrations = new Map();
 
-const templateState = (tpl) => sanitize({ ...defaults(), ...tpl.make() });
-
-let templatesDrawn = false;
-function renderTemplates() {
-  if (templatesDrawn) return;
-  templatesDrawn = true;
-  for (const tpl of TEMPLATES) {
-    const b = $(`#templates [data-template="${tpl.id}"]`);
-    const { W, H, bytes } = computeBase(templateState(tpl), null);
-    const preview = document.createElement('canvas');
-    preview.width = W; preview.height = H;
-    preview.className = 'template-preview';
-    preview.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), W, H), 0, 0);
-    if (tpl.figure) drawFigureHint(preview.getContext('2d'));
-    $('.template-ph', b).append(templateCover(tpl.id), preview);
-    b.disabled = false;
-    b.addEventListener('click', () => startTemplate(tpl));
+function illustration(tpl) {
+  if (!illustrations.has(tpl)) {
+    const canvas = document.createElement('canvas');
+    canvas.width = tpl.columns * MAP;
+    canvas.height = MAP;
+    tpl.art(canvas.getContext('2d'));
+    illustrations.set(tpl, canvas);
   }
+  return illustrations.get(tpl);
 }
 
-for (const filter of $$('.filters button')) {
-  filter.addEventListener('click', () => {
-    const category = filter.dataset.category;
-    for (const b of $$('.filters button')) b.setAttribute('aria-pressed', String(b === filter));
-    for (const tpl of TEMPLATES) {
-      $(`#templates [data-template="${tpl.id}"]`).hidden = category !== 'all' && category !== tpl.category;
+function templateState(tpl) {
+  const st = sanitize({ ...defaults(), ...tpl.make() });
+  if (tpl.art && artOnly.checked) st.texts = [];
+  return st;
+}
+
+function drawTemplate(tpl) {
+  const { preview } = templateTiles.get(tpl);
+  const c = tpl.art ? illustration(tpl) : null;
+  const src = c && { w: c.width, h: c.height, mips: [c] };
+  const { W, H, bytes } = computeBase(templateState(tpl), src);
+  preview.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), W, H), 0, 0);
+  preview.dataset.artOnly = String(artOnly.checked);
+}
+
+function renderTemplates() {
+  if (!templateTiles.size) {
+    for (const tpl of templates) {
+      const tile = $('#template-tile').content.firstElementChild.cloneNode(true);
+      const open = $('.template', tile);
+      const heart = $('.favorite', tile);
+      const preview = $('canvas', open);
+      tile.classList.toggle('wide', tpl.columns > 1);
+      open.dataset.template = tpl.id;
+      $('span', open).textContent = tpl.name;
+      open.title = `${tpl.name} · ${tpl.columns} × 1`;
+      preview.width = tpl.columns * MAP;
+      preview.height = MAP;
+      open.addEventListener('click', () => {
+        lastTemplate = open;
+        startTemplate(tpl);
+      });
+      const syncHeart = () => {
+        const saved = favorites.has(tpl.id);
+        heart.setAttribute('aria-pressed', String(saved));
+        heart.setAttribute('aria-label', `Oblíbené – ${tpl.name}`);
+        heart.title = saved ? 'Odebrat z oblíbených' : 'Přidat do oblíbených';
+      };
+      syncHeart();
+      heart.addEventListener('click', () => {
+        if (favorites.has(tpl.id)) favorites.delete(tpl.id);
+        else favorites.add(tpl.id);
+        try { localStorage.setItem(FAVORITES_KEY, JSON.stringify([...favorites])); } catch {
+          toast('Oblíbené šablony si pamatuji jen do zavření stránky.');
+        }
+        syncHeart();
+        if (category === 'favorites') {
+          const hearts = $$('.tile:not([hidden]) .favorite');
+          const i = hearts.indexOf(heart);
+          filterTemplates();
+          (hearts[i + 1] ?? hearts[i - 1] ?? $('#clear-filters')).focus();
+        }
+      });
+      templateTiles.set(tpl, { tile, preview });
+      $('#templates').append(tile);
     }
+  }
+  filterTemplates();
+}
+
+// Nejprve spočítáme první řadu. Zbytek po malých dávkách, aby šlo hned vybírat a psát.
+let templateFrame = 0;
+function filterTemplates() {
+  cancelAnimationFrame(templateFrame);
+  const filters = { category, query: templateSearch.value, artOnly: artOnly.checked, favorites };
+  const pending = [];
+  let count = 0;
+  for (const [tpl, { tile, preview }] of templateTiles) {
+    tile.hidden = !matchesTemplate(tpl, filters);
+    if (tile.hidden) continue;
+    count++;
+    if (preview.dataset.artOnly !== String(filters.artOnly)) pending.push(tpl);
+  }
+  $('#template-count').textContent = count;
+  $('#template-status').textContent = `Počet šablon: ${count}`;
+  $('.gallery-empty').hidden = count > 0;
+  if (!count) {
+    $('.gallery-empty p').textContent = category === 'favorites' && !favorites.size
+      ? 'Oblíbené šablony si sem přidáš srdíčkem u názvu.'
+      : 'Tady nic neodpovídá výběru. Zkus jiné slovo nebo kategorii.';
+  }
+  function batch() {
+    if (!$('#viewer').hidden) return;
+    const until = performance.now() + 8;
+    while (pending.length && performance.now() < until) drawTemplate(pending.shift());
+    if (pending.length) templateFrame = requestAnimationFrame(batch);
+  }
+  batch();
+}
+
+function setCategory(next) {
+  category = next;
+  if (category === 'classic') artOnly.checked = false;
+  for (const b of categoryButtons) b.setAttribute('aria-pressed', String(b.dataset.category === category));
+  filterTemplates();
+}
+for (const filter of categoryButtons) {
+  if (filter.dataset.icon) filter.prepend(stickerCanvas(STICKERS.find((s) => s.id === filter.dataset.icon)));
+  filter.addEventListener('click', () => {
+    const scrolled = $('.gallery-top').getBoundingClientRect().bottom < $('.top').offsetHeight;
+    setCategory(filter.dataset.category);
+    toggleCategories(false);
+    if (scrolled) $('.gallery').scrollIntoView({ block: 'start' });
   });
 }
+const moreCategories = $('#more-categories');
+function toggleCategories(open) {
+  moreCategories.setAttribute('aria-expanded', String(open));
+  if (!open && moreCategories.offsetWidth) {
+    const list = $('#categories');
+    const active = $('[aria-pressed=true]', list);
+    list.scrollLeft += active.getBoundingClientRect().left - list.getBoundingClientRect().left - (list.clientWidth - active.clientWidth) / 2;
+  }
+}
+moreCategories.addEventListener('click', () => toggleCategories(moreCategories.getAttribute('aria-expanded') !== 'true'));
+templateSearch.addEventListener('input', filterTemplates);
+artOnly.addEventListener('change', () => {
+  setCategory(category === 'classic' ? 'all' : category);
+  toggleCategories(false);
+});
+$('#clear-filters').addEventListener('click', () => {
+  templateSearch.value = '';
+  artOnly.checked = false;
+  setCategory('all');
+  toggleCategories(false);
+  templateSearch.focus();
+});
+$('#browse-templates').addEventListener('click', () => {
+  $('#gallery-title').focus({ preventScroll: true });
+  $('.gallery').scrollIntoView({ block: 'start', behavior: smooth() });
+});
 
 $('[data-template="collage"]').addEventListener('click', () => $('#file-collage').click());
 $('[data-template="blank"]').addEventListener('click', () => startTemplate({
   name: 'Vlastní nápis', focus: 0,
-  make: () => ({ background: PAPER, texts: [T('Ahoj!', 0.5, 3, C.black)] }),
+  make: () => ({ background: PAPER, texts: [{ text: 'Ahoj!', y: 0.5, size: 3, color: BLACK, effect: 'none' }] }),
 }));
 $('[data-template="draw"]').addEventListener('click', () => startTemplate({
-  name: 'Kreslení', draw: true, make: () => ({ background: C.snow, texts: [] }),
+  name: 'Kreslení', draw: true, make: () => ({ background: WHITE, texts: [] }),
 }));
 
 function startTemplate(tpl) {
@@ -6986,8 +7236,15 @@ function startTemplate(tpl) {
   const prev = stash();
   setState(templateState(tpl));
   source = null;
-  store.del('source');
-  selected = tpl.focus ?? state.texts.findIndex((t) => t.text === 'Jméno');
+  if (tpl.art) {
+    const img = illustration(tpl);
+    const url = img.toDataURL();
+    const name = `${tpl.name}.png`;
+    source = { id: ++sourceIds, url, name, img, w: img.width, h: img.height, mips: buildMips(img) };
+    store.set('source', { url, name });
+  } else store.del('source');
+  const nameIndex = state.texts.findIndex((t) => t.text === 'Jméno');
+  selected = state.texts.length ? (tpl.focus ?? Math.max(0, nameIndex)) : -1;
   autoView = true;
   showEditor();
   syncPanel();
@@ -7006,16 +7263,23 @@ function startTemplate(tpl) {
   }
   if (tpl.figure) {
     toast(`Šablona ${tpl.name}: doprostřed přidej postavičku hledaného hráče (jméno se napíše samo), nebo fotku v části Obrázek.`, { action: { label: 'Postavička hráče', run: openSkin } });
+  } else if (selected < 0) {
+    toast(`${tpl.name} · Barvy můžeš doladit nebo přidat vlastní nápis.`, {
+      action: { label: 'Přidat nápis', run: () => { $('#texts-section').open = true; $('#add-text').click(); } },
+    });
   } else toast(TOUCH
-    ? `Šablona ${tpl.name}: vybraný nápis přepíšeš tlačítkem Přepsat u něj, obrázek přidáš v části Obrázek.`
-    : `Šablona ${tpl.name}: texty přepíšeš v části Nápisy, obrázek přidáš v části Obrázek.`, undoAction(prev));
-  if (selected >= 0) $('#texts-section').open = true;
+    ? 'Klepni na nápis a pak na Přepsat.'
+    : 'Vybraný nápis můžeš rovnou přepsat. Další vybereš dvojklikem na mapě.', undoAction(prev));
+  if (selected >= 0) {
+    $('#adjust-section').open = false;
+    $('#texts-section').open = true;
+  }
   if (selected >= 0 && matchMedia('(min-width: 901px)').matches) {
     // jméno (v obchodu zboží) je to první, co se v šabloně mění
     const area = $(`.text-card[data-i="${selected}"] textarea`);
     area?.focus({ preventScroll: true });
     area?.select();
-    area?.closest('.text-card')?.scrollIntoView({ block: 'center', behavior: smooth() });
+    area?.closest('.text-card').scrollIntoView({ block: 'nearest' });
   }
 }
 
@@ -7065,24 +7329,37 @@ function leaveEditor(prev, saved) {
   store.del('state');
   store.del('source');
   showStart();
-  $('#pick-btn').focus({ preventScroll: true });
+  if (lastTemplate) {
+    lastTemplate.focus({ preventScroll: true });
+    lastTemplate.scrollIntoView({ block: 'center' });
+    lastTemplate = null;
+    if (saved === undefined && prev.fromStart === 'template') { hideToast(); return; }
+  } else $('#pick-btn').focus({ preventScroll: true });
   if (saved === false) toast('Předchozí mapa se neuložila.', { error: true, ...undoAction(prev) });
   else toast(saved ? 'Začínáš novou mapu. Ta předchozí je v Rozdělaných.' : 'Začínáš novou mapu.', undoAction(prev));
 }
 
 function showEditor() {
-  if (!$('#drop').hidden) window.scrollTo(0, 0); // z úvodní stránky (třeba ze šablony dole) začít náhledem
+  if (!$('#drop').hidden) {
+    window.scrollTo(0, 0);
+    tuningTab = 'tones';
+    $('#tone-hint').textContent = toneHelp;
+    for (const c of $$('.preset-seg canvas')) c.getContext('2d').clearRect(0, 0, c.width, c.height);
+    previewKey = '';
+    $('#adjust-section').open = Boolean(source);
+    if (!source && !state.texts.length) $('#size-section').open = true;
+  }
   $('#drop').hidden = true;
   $('#viewer').hidden = false;
   $('#panel').hidden = false;
   $('#jump').hidden = false;
+  $('#browse-templates').hidden = true;
   $('#new-btn').hidden = false;
   $('#download-top').hidden = false;
   $('#main').classList.remove('empty');
 }
 
 function showStart() {
-  renderTemplates();
   renderProjects();
   peekOn = false; // náhled v rohu patří k úpravám (pozorovatel o skrytí náhledu nedá vědět)
   peek.hidden = true;
@@ -7091,9 +7368,11 @@ function showStart() {
   $('#viewer').hidden = true;
   $('#panel').hidden = true;
   $('#jump').hidden = true;
+  $('#browse-templates').hidden = false;
   $('#new-btn').hidden = true;
   $('#download-top').hidden = true;
   $('#main').classList.add('empty');
+  renderTemplates();
 }
 
 // ---------- hláška ----------
