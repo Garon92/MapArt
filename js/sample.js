@@ -1,12 +1,15 @@
-// Ukázkový obrázek pro první vyzkoušení aplikace. Nakreslí ho kód přímo v prohlížeči,
-// nic se nestahuje a nejde o cizí fotku: obloha se sluncem a mraky, hory, louka, jezero a smrky.
-// Náhoda má pevný začátek, takže ukázka vypadá pokaždé stejně.
-
-/** Krajina jako čtvercové plátno S × S bodů (vzhledem připomíná fotku, i se zrnem). */
-export function sampleLandscape(S = 768) {
+/** Ukázka pro první vyzkoušení. Výřez 3 × 2 s chalupou a vodopádem vpravo na úvodním obrázku. */
+export function sampleLandscape(S = 768, img = null) {
   const c = document.createElement('canvas');
   c.width = c.height = S;
   const x = c.getContext('2d');
+  if (img) {
+    const h = img.naturalHeight, w = Math.round(h * 1.5);
+    c.width = Math.round(S * 1.5);
+    x.drawImage(img, img.naturalWidth - w, 0, w, h, 0, 0, c.width, S);
+    return c;
+  }
+  // Bez obrázku nakreslíme vlastní čtvercovou krajinu se stejným náhodným semínkem.
   let seed = 7;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const k = S / 768;

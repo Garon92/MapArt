@@ -8,6 +8,7 @@ import { pixelTextMask, missingChars, glyph, SYMBOL_GROUPS, LINE, CAP } from './
 import { LAYER, encodeLayer, decodeLayer, line, region, ellipse, rectOutline, constrain } from './paint.js';
 import { STICKERS, STICKER_SIZE } from './stickers.js';
 import { frontView, looksSlim, findSkin } from './skin.js';
+import { templateCover } from './covers.js';
 import { sampleLandscape } from './sample.js';
 import { qrEncode, QR_RECOVERY } from './qr.js';
 import * as store from './store.js';
@@ -2774,6 +2775,7 @@ async function archiveNow() {
   const ok = await projects.save({ id, title: projectTitle(), updated: Date.now(), columns: state.columns, rows: state.rows, thumb: makeThumb() }, data);
   if (ok) askPersist();
   else saveFailed();
+  return ok;
 }
 
 function projectTitle() {
@@ -2890,14 +2892,22 @@ async function renderProjects() {
   }));
   $('#recent').hidden = !all.length;
   $('#recent-safari').hidden = !WEBKIT_CAP;
-  // vidět jsou dva řádky, ať šablony neodjedou daleko dolů; zbytek ukáže tlačítko
-  const limit = 2 * Math.max(1, Math.floor((box.clientWidth + 10) / 148));
+  limitProjects();
+}
+
+// Dva řádky i po otočení telefonu. Počet sloupců určí přímo mřížka v CSS.
+function limitProjects() {
+  const box = $('#recent-list');
+  if (!box.clientWidth) return;
+  const limit = 2 * getComputedStyle(box).gridTemplateColumns.split(' ').length;
   [...box.children].forEach((el, i) => { el.hidden = !recentAll && i >= limit; });
   const more = $('#recent-more');
-  more.hidden = all.length <= limit;
-  more.textContent = recentAll ? 'Zobrazit méně' : `Zobrazit všechny (${all.length})`;
+  more.hidden = box.childElementCount <= limit;
+  more.textContent = recentAll ? 'Zobrazit méně' : `Zobrazit všechny (${box.childElementCount})`;
   more.setAttribute('aria-expanded', String(recentAll));
 }
+
+new ResizeObserver(limitProjects).observe($('#recent-list'));
 
 // ---------- záloha rozdělaných map ----------
 // Všechny rozdělané mapy i s obrázky do jednoho souboru: prohlížeč je může smazat (mazání historie,
@@ -2986,7 +2996,7 @@ $('#copy-project').addEventListener('click', async () => {
 
 $('#recent-more').addEventListener('click', () => {
   recentAll = !recentAll;
-  renderProjects();
+  limitProjects();
 });
 
 async function openArchived(id) {
@@ -4845,6 +4855,33 @@ function updateColorList() {
   }
 }
 
+// Rychlý skok z horní lišty funguje i pro sbalené části a pro ovládání klávesnicí.
+$('#jump-section').addEventListener('change', (e) => {
+  const section = document.getElementById(e.target.value);
+  e.target.selectedIndex = 0;
+  if (section === $('#viewer')) {
+    viewCanvas.focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: smooth() });
+  } else if (section) {
+    section.open = true;
+    $('summary', section).focus({ preventScroll: true });
+    section.scrollIntoView({ block: 'start', behavior: smooth() });
+  }
+});
+
+// Po rozbalení u spodního okraje ukaž i ovládání pod nadpisem.
+for (const summary of $$('#panel > details > summary')) {
+  summary.addEventListener('click', () => {
+    const section = summary.parentElement;
+    if (section.open) return;
+    requestAnimationFrame(() => {
+      if (!section.open || section.getBoundingClientRect().bottom <= innerHeight) return;
+      const fits = section.offsetHeight < innerHeight - $('.top').offsetHeight - 16;
+      section.scrollIntoView({ block: fits ? 'nearest' : 'start', behavior: smooth() });
+    });
+  });
+}
+
 // sbalené a rozbalené části panelu si prohlížeč pamatuje
 const SECTIONS_KEY = 'mapart-sections';
 const sectionMemory = () => { try { return JSON.parse(localStorage.getItem(SECTIONS_KEY) || '{}'); } catch { return {}; } };
@@ -4932,7 +4969,7 @@ function findColorAt(q) {
     toast('Tady je průhledné místo, žádná barva tu není.');
     return;
   }
-  $('#toast').classList.remove('show');
+  hideToast();
   listMode = 'colors';
   $('#colors-section').open = true;
   listOpen = b;
@@ -6194,7 +6231,7 @@ async function openFile(file) {
       : openError(err, json);
     toast(msg, { error: true });
   } finally {
-    if ($('#toast').textContent === waiting) $('#toast').classList.remove('show');
+    if ($('#toast').textContent === waiting) hideToast();
   }
 }
 
@@ -6222,13 +6259,16 @@ const nextPaint = () => Promise.race([
 
 $('#pick-btn').addEventListener('click', () => $('#file-image').click());
 
-// Ukázka pro toho, kdo nemá obrázek po ruce: krajinu nakreslí kód (sample.js), nic se nestahuje.
-// Na 2 × 2 mapách je z ní vidět, co s fotkou udělají barvy map a rozptyl.
+// Ukázka z úvodní stránky. Pokud se ilustrace ještě nenačetla, je k dispozici i kreslená krajina.
 async function openSample() {
   opened = true;
-  const url = sampleLandscape().toDataURL('image/jpeg', 0.9);
+  const landscape = $('.landscape');
+  const ready = landscape.complete && landscape.naturalWidth > 0;
+  const sample = sampleLandscape(768, ready ? landscape : null);
+  const url = sample.toDataURL('image/jpeg', 0.9);
   await setSource(url, SAMPLE_NAME, url.length);
-  setState({ ...defaults(), columns: 2, rows: 2 });
+  const columns = ready ? 3 : 2;
+  setState({ ...defaults(), columns, rows: 2, dither: ready ? 'smart' : 'floyd' });
   selected = -1;
   autoView = true;
   showEditor();
@@ -6237,7 +6277,7 @@ async function openSample() {
   resetHistory();
   fromStart = 'sample';
   saveNow();
-  toast(`Ukázková krajina na 2 × 2 mapách. Vyzkoušej si úpravy, třeba Sytost v části Barvy nebo jiný Rozptyl barev. Vlastní obrázek dáš místo ní tlačítkem Vybrat jiný obrázek.`);
+  toast(`Ukázka na ${columns} × 2 mapách. Zkus změnit barvy nebo přidat nápis v nabídce Úpravy.`);
 }
 $('#sample-btn').addEventListener('click', () => {
   openSample().catch((err) => toast(openError(err), { error: true }));
@@ -6791,49 +6831,49 @@ const T = (text, y, size, color, more = {}) => ({ text, y, size, color, effect: 
 const pfYear = () => { const d = new Date(); return d.getFullYear() + (d.getMonth() >= 10 ? 1 : 0); };
 const TEMPLATES = [
   {
-    id: 'birthday', name: 'Přání',
+    id: 'birthday', name: 'Narozeniny', category: 'greetings',
     make: () => ({
       background: C.quartz, borderWidth: 3, borderColor: C.pink,
       texts: [T('♥', 0.2, 2, C.red), T('Všechno\nnejlepší!', 0.48, 2, C.red, { fill: 'rainbow', effect: 'outline', effectColor: C.black }), T('Jméno', 0.8, 2, C.black)],
     }),
   },
   {
-    id: 'xmas', name: 'Vánoce',
+    id: 'xmas', name: 'Vánoce', category: 'greetings',
     make: () => ({
       background: C.leaves, borderWidth: 3, borderColor: C.gold,
       texts: [T('★ ★ ★', 0.18, 2, C.gold), T('Veselé\nVánoce', 0.5, 2, C.snow, { effect: 'shadow', effectColor: C.black }), T('Jméno', 0.83, 2, C.gold)],
     }),
   },
   {
-    id: 'pf', name: 'PF',
+    id: 'pf', name: 'Nový rok', category: 'greetings',
     make: () => ({
       background: C.night, borderWidth: 2, borderColor: C.snow,
       texts: [T('❄ ❄ ❄', 0.18, 2, C.snow), T(`PF ${pfYear()}`, 0.5, 3, C.gold, { fill: 'gradient', color2: 150, effect: 'shadow', effectColor: C.black }), T('Jméno', 0.82, 2, C.snow)],
     }),
   },
   {
-    id: 'valentine', name: 'Valentýn',
+    id: 'valentine', name: 'Valentýn', category: 'greetings',
     make: () => ({
       background: C.pink, borderWidth: 3, borderColor: C.red,
       texts: [T('♥ ♥ ♥', 0.2, 2, C.red), T('Pro tebe', 0.5, 2, C.snow, { effect: 'outline', effectColor: C.red }), T('Jméno', 0.8, 2, C.red)],
     }),
   },
   {
-    id: 'easter', name: 'Velikonoce',
+    id: 'easter', name: 'Velikonoce', category: 'greetings',
     make: () => ({
       background: C.sky, borderWidth: 3, borderColor: C.yellow,
       texts: [T('🥚 🐰 🥚', 0.18, 2, C.red, { fill: 'rainbow' }), T('Veselé\nVelikonoce', 0.5, 2, C.snow, { effect: 'outline', effectColor: C.blue }), T('Jméno', 0.83, 2, C.blue)],
     }),
   },
   {
-    id: 'mother', name: 'Den matek',
+    id: 'mother', name: 'Den matek', category: 'greetings',
     make: () => ({
       background: C.quartz, borderWidth: 3, borderColor: C.purple,
       texts: [T('✿ ♥ ✿', 0.18, 2, C.pink), T('Pro\nmaminku', 0.5, 2, C.purple, { effect: 'shadow', effectColor: C.pink }), T('Jméno', 0.83, 2, C.black)],
     }),
   },
   {
-    id: 'invite', name: 'Pozvánka', focus: 2,
+    id: 'invite', name: 'Pozvánka', category: 'other', focus: 2,
     make: () => ({
       background: C.purple, borderWidth: 3, borderColor: C.gold,
       texts: [T('🎁 🎂 🎁', 0.14, 2, C.red, { fill: 'rainbow' }), T('POZVÁNKA', 0.35, 2, C.gold, { fill: 'gradient', color2: 150, effect: 'shadow', effectColor: C.black }),
@@ -6841,21 +6881,21 @@ const TEMPLATES = [
     }),
   },
   {
-    id: 'diploma', name: 'Diplom',
+    id: 'diploma', name: 'Diplom', category: 'other',
     make: () => ({
       background: C.sand, borderWidth: 2, borderColor: C.brown,
       texts: [T('DIPLOM', 0.17, 2, C.red), T('pro', 0.36, 1, C.black), T('Jméno', 0.52, 2, C.black), T('za skvělou\nstavbu', 0.78, 1, C.brown)],
     }),
   },
   {
-    id: 'name', name: 'Jmenovka',
+    id: 'name', name: 'Jmenovka', category: 'signs',
     make: () => ({
       columns: 2, background: C.blue, borderWidth: 2, borderColor: C.snow,
       texts: [T('Jméno', 0.5, 6, C.snow, { effect: 'outline', effectColor: C.black })],
     }),
   },
   {
-    id: 'base', name: 'Základna',
+    id: 'base', name: 'Základna', category: 'signs',
     make: () => ({
       columns: 2, background: C.oak, borderWidth: 3, borderColor: C.brown,
       texts: [T('⌂ ZÁKLADNA ⌂', 0.26, 1, C.gold, { fill: 'gradient', color2: 150, effect: 'outline', effectColor: C.black }), T('Jméno', 0.62, 4, C.snow, { effect: 'outline', effectColor: C.black })],
@@ -6863,7 +6903,7 @@ const TEMPLATES = [
   },
   {
     // focus = nápis, který se po otevření šablony vybere k přepsání (jinak „Jméno“)
-    id: 'shop', name: 'Obchod', focus: 1,
+    id: 'shop', name: 'Obchod', category: 'signs', focus: 1,
     make: () => ({
       background: C.oak, borderWidth: 3, borderColor: C.brown,
       texts: [T('PRODÁM', 0.18, 2, C.gold, { effect: 'outline', effectColor: C.black }), T('Mrkev', 0.49, 2, C.snow, { effect: 'outline', effectColor: C.black }), T('za 1 diamant', 0.8, 1, C.diamond, { effect: 'shadow', effectColor: C.black })],
@@ -6871,76 +6911,28 @@ const TEMPLATES = [
   },
   {
     // figure = uprostřed je místo pro postavičku hráče ze skinu (dlaždice ji naznačí, hláška nabídne)
-    id: 'wanted', name: 'Hledá se', figure: true,
+    id: 'wanted', name: 'Hledá se', category: 'other', figure: true,
     make: () => ({
       background: C.parchment, borderWidth: 3, borderColor: C.brown,
       texts: [T('HLEDÁ SE', 0.14, 2, C.red), T('Jméno', 0.72, 2, C.black), T('Odměna: 5 diamantů', 0.87, 1, C.brown)],
     }),
   },
   {
-    id: 'warning', name: 'Pozor', focus: 1,
+    id: 'warning', name: 'Pozor', category: 'signs', focus: 1,
     make: () => ({
       background: C.yellow, borderWidth: 4, borderColor: C.black,
       texts: [T('POZOR!', 0.28, 3, C.black), T('Soukromý\npozemek', 0.68, 2, C.black)],
     }),
   },
   {
-    id: 'signpost', name: 'Rozcestník', focus: 0,
+    id: 'signpost', name: 'Rozcestník', category: 'signs', focus: 0,
     make: () => ({
       background: C.brown, borderWidth: 3, borderColor: C.oak,
       texts: [T('← Vesnice', 0.24, 2, C.snow, { effect: 'shadow', effectColor: C.black }), T('↑ Důl', 0.5, 2, C.gold, { effect: 'shadow', effectColor: C.black }),
         T('Farma →', 0.76, 2, C.snow, { effect: 'shadow', effectColor: C.black })],
     }),
   },
-  {
-    // koláž: dlaždice otevře výběr fotek, šablona sama je jen bílý podklad pro náhled
-    id: 'collage', name: 'Koláž', collage: true,
-    make: () => ({ background: C.snow, texts: [] }),
-  },
-  {
-    id: 'blank', name: 'Jen nápis',
-    make: () => ({ background: PAPER, texts: [T('Ahoj!', 0.5, 3, C.black)] }),
-  },
-  {
-    // prázdná bílá mapa, tužka a mřížka 16 × 16 (jako textura v Minecraftu)
-    id: 'draw', name: 'Kreslení', draw: true,
-    make: () => ({ background: C.snow, texts: [] }),
-  },
 ];
-
-/** Dlaždice Kreslení: mřížka a srdce z velkých bodů, ať je hned vidět, co se tu dělá. */
-function drawTileHint(ctx) {
-  const heart = glyph('♥');
-  const h = Math.max(...heart.px.map((p) => p[1])) + 1;
-  const cell = 8; // políčka mřížky 16 × 16, srdce sedí do nich
-  const ox = Math.floor((64 - (heart.w * cell) / 2) / cell) * cell, oy = Math.floor((64 - (h * cell) / 2) / cell) * cell;
-  ctx.fillStyle = rgbCss(C.red);
-  for (const [x, y] of heart.px) ctx.fillRect(ox + x * cell, oy + y * cell, cell, cell);
-  ctx.fillStyle = 'rgb(0 0 0 / .14)';
-  for (let i = cell; i < 128; i += cell) { ctx.fillRect(i, 0, 1, 128); ctx.fillRect(0, i, 128, 1); }
-}
-
-/** Dlaždice Koláž: čtyři „fotky“ (louka, moře, západ slunce, hory) v mřížce 2 × 2. */
-function drawCollageHint(ctx) {
-  const fill = (b, x, y, w, h) => { ctx.fillStyle = rgbCss(b); ctx.fillRect(x, y, w, h); };
-  const photos = [
-    [C.sky, C.leaves, C.yellow], // louka se sluncem
-    [C.diamond, C.blue, C.sand], // moře a písek
-    [C.gold, C.purple, C.red], // západ slunce nad kopci
-    [C.night, 11 * 4 + 2, C.snow], // kamenná hora se sněhem v noci
-  ];
-  photos.forEach(([sky, ground, extra], i) => {
-    const x = 4 + (i % 2) * 62, y = 4 + Math.floor(i / 2) * 62;
-    fill(sky, x, y, 58, 58);
-    if (i === 3) {
-      for (let k = 0; k < 24; k++) fill(ground, x + 29 - k, y + 22 + k, 2 * k + 1, 1); // hora
-      fill(extra, x + 26, y + 22, 7, 5); // sníh na vrcholku
-    } else {
-      fill(ground, x, y + 38, 58, 20);
-      fill(extra, i === 1 ? x : x + 38, i === 1 ? y + 50 : y + 8, i === 1 ? 58 : 12, i === 1 ? 8 : 12);
-    }
-  });
-}
 
 /** Dlaždice Hledá se: šedý obrys postavičky uprostřed, ať je vidět, kam přijde hledaný hráč. */
 function drawFigureHint(ctx) {
@@ -6956,28 +6948,38 @@ let templatesDrawn = false;
 function renderTemplates() {
   if (templatesDrawn) return;
   templatesDrawn = true;
-  const tiles = [];
   for (const tpl of TEMPLATES) {
-    const st = templateState(tpl);
-    const { W, H, bytes } = computeBase(st, null);
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = W > H ? 'template wide' : 'template';
-    b.dataset.template = tpl.id;
-    const c = document.createElement('canvas');
-    c.width = W; c.height = H;
-    c.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), W, H), 0, 0);
-    if (tpl.draw) drawTileHint(c.getContext('2d'));
-    if (tpl.figure) drawFigureHint(c.getContext('2d'));
-    if (tpl.collage) drawCollageHint(c.getContext('2d'));
-    const label = document.createElement('span');
-    label.textContent = tpl.name;
-    b.append(c, label);
-    b.addEventListener('click', () => (tpl.collage ? $('#file-collage').click() : startTemplate(tpl)));
-    tiles.push(b);
+    const b = $(`#templates [data-template="${tpl.id}"]`);
+    const { W, H, bytes } = computeBase(templateState(tpl), null);
+    const preview = document.createElement('canvas');
+    preview.width = W; preview.height = H;
+    preview.className = 'template-preview';
+    preview.getContext('2d').putImageData(new ImageData(bytesToRgba(bytes), W, H), 0, 0);
+    if (tpl.figure) drawFigureHint(preview.getContext('2d'));
+    $('.template-ph', b).append(templateCover(tpl.id), preview);
+    b.disabled = false;
+    b.addEventListener('click', () => startTemplate(tpl));
   }
-  $('#templates').replaceChildren(...tiles); // místo prázdných dlaždic z index.html
 }
+
+for (const filter of $$('.filters button')) {
+  filter.addEventListener('click', () => {
+    const category = filter.dataset.category;
+    for (const b of $$('.filters button')) b.setAttribute('aria-pressed', String(b === filter));
+    for (const tpl of TEMPLATES) {
+      $(`#templates [data-template="${tpl.id}"]`).hidden = category !== 'all' && category !== tpl.category;
+    }
+  });
+}
+
+$('[data-template="collage"]').addEventListener('click', () => $('#file-collage').click());
+$('[data-template="blank"]').addEventListener('click', () => startTemplate({
+  name: 'Vlastní nápis', focus: 0,
+  make: () => ({ background: PAPER, texts: [T('Ahoj!', 0.5, 3, C.black)] }),
+}));
+$('[data-template="draw"]').addEventListener('click', () => startTemplate({
+  name: 'Kreslení', draw: true, make: () => ({ background: C.snow, texts: [] }),
+}));
 
 function startTemplate(tpl) {
   opened = true;
@@ -7007,6 +7009,7 @@ function startTemplate(tpl) {
   } else toast(TOUCH
     ? `Šablona ${tpl.name}: vybraný nápis přepíšeš tlačítkem Přepsat u něj, obrázek přidáš v části Obrázek.`
     : `Šablona ${tpl.name}: texty přepíšeš v části Nápisy, obrázek přidáš v části Obrázek.`, undoAction(prev));
+  if (selected >= 0) $('#texts-section').open = true;
   if (selected >= 0 && matchMedia('(min-width: 901px)').matches) {
     // jméno (v obchodu zboží) je to první, co se v šabloně mění
     const area = $(`.text-card[data-i="${selected}"] textarea`);
@@ -7016,27 +7019,63 @@ function startTemplate(tpl) {
   }
 }
 
+$('.brand').addEventListener('click', (e) => {
+  if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  if (!$('#viewer').hidden) $('#new-btn').click();
+  else {
+    window.scrollTo({ top: 0, behavior: smooth() });
+    $('#pick-btn').focus({ preventScroll: true });
+  }
+});
+
 $('#new-btn').addEventListener('click', async () => {
-  const kept = !untouchedStart();
+  if ($('#viewer').hidden) return;
   const prev = stash();
-  await archiveNow();
+  const saved = await archiveNow();
+  if (prev.projectId !== projectId) return;
+  if (saved === false) {
+    toast('Mapu se nepodařilo uložit. Než odejdeš, stáhni si ji tlačítkem Stáhnout nahoře.', {
+      error: true, action: { label: 'Odejít bez uložení', run: () => leaveEditor(prev, false) },
+    });
+    return;
+  }
+  leaveEditor(prev, saved);
+});
+
+function leaveEditor(prev, saved) {
+  // Během ukládání nebo čekání na odpověď mohl uživatel pokračovat v úpravách.
+  if (prev.projectId !== projectId) return;
+  if (prev.source !== source || prev.state !== snapshot()) {
+    toast('Mapa se mezitím změnila. Pro návrat na začátek znovu klepni na logo.');
+    return;
+  }
   clearTimeout(saveTimer);
+  setFinding(false);
   setProject(projects.newId());
   setState(defaults());
   source = null;
   result = null;
   selected = -1;
+  // Další mapa má začít v náhledu s posunem, i když se předchozí kreslila nebo porovnávala.
+  listOpen = -1;
+  setHighlight(-1);
+  setTool('move');
+  setView('result');
   store.del('state');
   store.del('source');
   showStart();
-  toast(kept ? 'Začínáš novou mapu. Ta předchozí je v Rozdělaných.' : 'Začínáš novou mapu.', undoAction(prev));
-});
+  $('#pick-btn').focus({ preventScroll: true });
+  if (saved === false) toast('Předchozí mapa se neuložila.', { error: true, ...undoAction(prev) });
+  else toast(saved ? 'Začínáš novou mapu. Ta předchozí je v Rozdělaných.' : 'Začínáš novou mapu.', undoAction(prev));
+}
 
 function showEditor() {
   if (!$('#drop').hidden) window.scrollTo(0, 0); // z úvodní stránky (třeba ze šablony dole) začít náhledem
   $('#drop').hidden = true;
   $('#viewer').hidden = false;
   $('#panel').hidden = false;
+  $('#jump').hidden = false;
   $('#new-btn').hidden = false;
   $('#download-top').hidden = false;
   $('#main').classList.remove('empty');
@@ -7051,6 +7090,7 @@ function showStart() {
   $('#drop').hidden = false;
   $('#viewer').hidden = true;
   $('#panel').hidden = true;
+  $('#jump').hidden = true;
   $('#new-btn').hidden = true;
   $('#download-top').hidden = true;
   $('#main').classList.add('empty');
@@ -7058,6 +7098,14 @@ function showStart() {
 
 // ---------- hláška ----------
 let toastTimer = 0;
+function hideToast() {
+  const el = $('#toast');
+  el.classList.remove('show');
+  const button = $('.toast-btn', el);
+  if (button) button.disabled = true; // neviditelné tlačítko nesmí zůstat v pořadí klávesy Tab
+  clearTimeout(toastTimer);
+}
+
 function toast(message, { error = false, action = null } = {}) {
   const el = $('#toast');
   el.replaceChildren(document.createTextNode(message));
@@ -7066,14 +7114,16 @@ function toast(message, { error = false, action = null } = {}) {
     b.type = 'button';
     b.className = 'toast-btn';
     b.textContent = action.label;
-    b.addEventListener('click', () => { el.classList.remove('show'); action.run(); });
+    b.addEventListener('focus', () => clearTimeout(toastTimer));
+    b.addEventListener('blur', () => { if (el.classList.contains('show')) toastTimer = setTimeout(hideToast, 3000); });
+    b.addEventListener('click', () => { hideToast(); action.run(); });
     el.append(b);
   }
   el.classList.toggle('error', error);
   el.classList.toggle('has-action', Boolean(action));
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), action ? 8000 : error ? 6000 : 3500);
+  toastTimer = setTimeout(hideToast, action ? 8000 : error ? 6000 : 3500);
 }
 
 // ---------- vzhled ----------
@@ -7083,7 +7133,7 @@ const darkScheme = matchMedia('(prefers-color-scheme: dark)');
 const systemTheme = () => (darkScheme.matches ? 'dark' : 'light');
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  $('meta[name=theme-color]').content = theme === 'dark' ? '#15171a' : '#eef0e6';
+  $('meta[name=theme-color]').content = theme === 'dark' ? '#11171c' : '#f6f8f7';
   if ($('#guide-dialog').open && guide) guideDraw(); // mřížka postupu má barvy vzhledu nakreslené
 }
 $('#theme-toggle').addEventListener('click', () => {

@@ -539,6 +539,27 @@ test('dlaždice šablon v index.html odpovídají šablonám v app.js (jinak by 
   assert.deepEqual(tiles, tpls);
 });
 
+test('každá šablona má ilustraci a patří do jedné z nabízených kategorií', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const load = (name) => readFile(new URL('../' + name, import.meta.url), 'utf8');
+  const [html, app, covers] = await Promise.all(['index.html', 'js/app.js', 'js/covers.js'].map(load));
+  const templates = [...app.matchAll(/id: '(\w+)', name: '[^']+', category: '(\w+)'/g)];
+  const ids = [...html.matchAll(/class="template(?: wide)?" type="button" data-template="(\w+)"/g)].map((m) => m[1]);
+  const categories = [...html.matchAll(/data-category="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(templates.map((m) => m[1]), ids);
+  assert.deepEqual(new Set(templates.map((m) => m[2])), new Set(categories.filter((c) => c !== 'all')));
+  assert.deepEqual(new Set([...covers.matchAll(/case '(\w+)'/g)].map((m) => m[1])), new Set(ids));
+});
+
+test('nabídka Úpravy odkazuje na náhled a všechny hlavní části panelu', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const menu = html.match(/<select id="jump-section"[\s\S]*?<\/select>/)[0];
+  const targets = [...menu.matchAll(/<option value="([\w-]+)"/g)].map((m) => m[1]);
+  const sections = [...html.matchAll(/<details[^>]+id="([\w-]+-section)"/g)].map((m) => m[1]);
+  assert.deepEqual(targets, ['viewer', ...sections]);
+});
+
 test('nálepky: 16 × 16 bodů, každý znak má v legendě platnou barvu a nic v legendě nepřebývá', () => {
   assert.ok(STICKERS.length >= 20);
   assert.equal(new Set(STICKERS.map((s) => s.id)).size, STICKERS.length, 'id se opakuje');
