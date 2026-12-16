@@ -91,6 +91,8 @@
   <link rel="modulepreload" href="js/structure.js">
   <link rel="modulepreload" href="js/pixelfont.js">
   <link rel="modulepreload" href="js/paint.js">
+  <link rel="modulepreload" href="js/plot.js">
+  <link rel="modulepreload" href="js/layers.js">
   <link rel="modulepreload" href="js/stickers.js">
   <link rel="modulepreload" href="js/templates.js">
   <link rel="modulepreload" href="js/landscapes.js">
@@ -115,6 +117,7 @@
           <option value="" disabled selected>Úpravy</option>
           <option value="viewer">Náhled mapy</option>
           <option value="adjust-section">Styl a barvy</option>
+          <option value="layers-section">Vrstvy kresby</option>
           <option value="size-section">Velikost a pozadí</option>
           <option value="image-section">Obrázek a výřez</option>
           <option value="texts-section">Nápisy a QR kódy</option>
@@ -263,7 +266,7 @@
           <div class="seg tool-seg" role="group" aria-label="Nástroj">
             <button type="button" data-tool="move" aria-pressed="true" title="Posun obrázku a nápisů (V)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18M12 3 9.5 5.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/></svg><span>Posun</span></button>
             <button type="button" data-tool="pencil" aria-pressed="false" title="Tužka: kreslí po bodech, se Shiftem rovné čáry (B)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/><path d="m14.5 5.5 3 3"/></svg><span>Tužka</span></button>
-            <button type="button" data-tool="eraser" aria-pressed="false" title="Guma: vrátí body z obrázku (E)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l9.6-9.6a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L11 21"/><path d="M22 21H7M5 11l9 9"/></svg><span>Guma</span></button>
+            <button type="button" data-tool="eraser" aria-pressed="false" title="Guma odkryje, co je pod vrstvou (E)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l9.6-9.6a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L11 21"/><path d="M22 21H7M5 11l9 9"/></svg><span>Guma</span></button>
             <button type="button" data-tool="fill" aria-pressed="false" title="Výplň: přebarví souvislou plochu jedné barvy (G)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2a2 2 0 0 0 2.8 0z"/><path d="m5 2 5 5M2 13h15M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4"/></svg><span>Výplň</span></button>
             <button type="button" data-tool="picker" aria-pressed="false" title="Kapátko: vezme barvu z náhledu (I)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3z"/></svg><span>Kapátko</span></button>
             <button type="button" data-tool="line" aria-pressed="false" title="Čára: táhni od začátku ke konci, se Shiftem vodorovně, svisle nebo šikmo (L)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.6 17.4 17.4 6.6"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/></svg><span>Čára</span></button>
@@ -368,6 +371,23 @@
           </label>
           <p class="hint" id="maxblocks-hint" hidden></p>
         </div>
+      </details>
+
+      <details id="layers-section">
+        <summary><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>Vrstvy kresby<span class="summary-value" id="layers-state"></span></summary>
+        <div class="row buttons">
+          <button type="button" class="btn small primary" id="layer-add">+ Nová vrstva</button>
+          <button type="button" class="btn small" id="layer-copy">Duplikovat</button>
+        </div>
+        <div id="layer-list" role="group" aria-label="Vrstvy shora dolů"></div>
+        <label class="field">Název vybrané vrstvy<input type="text" id="layer-name" maxlength="40" autocomplete="off"></label>
+        <div class="row buttons">
+          <button type="button" class="btn small" id="layer-up">↑ Výš</button>
+          <button type="button" class="btn small" id="layer-down">↓ Níž</button>
+          <button type="button" class="btn small ghost" id="layer-remove" aria-label="Smazat vybranou vrstvu">Smazat</button>
+        </div>
+        <p class="hint" id="layer-hint"></p>
+        <button type="button" class="btn small" id="plot-open">Kreslit podle souřadnic</button>
       </details>
 
       <details id="size-section">
@@ -597,6 +617,41 @@
     </form>
   </dialog>
 
+  <dialog class="dialog wide" id="plot-dialog" aria-labelledby="plot-title">
+    <div class="dialog-head">
+      <strong id="plot-title">Kreslení podle souřadnic</strong>
+      <button class="icon-btn" type="button" data-close aria-label="Zavřít">✕</button>
+    </div>
+    <div class="dialog-body">
+      <p class="hint" id="plot-target"></p>
+      <div class="field plot-editor">
+        <textarea id="plot-input" rows="8" spellcheck="false" aria-label="Tahy po řádcích" aria-describedby="plot-help" placeholder="bod #ff0000 12 20"></textarea>
+        <canvas id="plot-preview" aria-label="Náhled nových tahů"></canvas>
+      </div>
+      <p class="hint" id="plot-status" role="status"></p>
+      <div class="row buttons">
+        <button type="button" id="plot-load" class="btn small">Načíst tahy z .txt</button>
+        <input hidden type="file" id="plot-file" accept=".txt,text/plain">
+        <button type="button" id="plot-example" class="btn small">Zkusit příklad</button>
+      </div>
+      <p class="hint" id="plot-help">Piš jeden tah na řádek. Za tvar dej barvu (#RRGGBB nebo číslo 4 až 247) a souřadnice. Bod 0 0 je vlevo nahoře, x roste doprava a y dolů.</p>
+      <details>
+        <summary>Jak zapsat tvary</summary>
+        <ul>
+          <li><code>bod 34 10 20</code> pro bílý bod na x 10, y 20.</li>
+          <li><code>čára 18 2 5 10 20</code> spojí dvojice souřadnic.</li>
+          <li><code>obdélník 122 3 5 20 8</code> udává levý horní roh, šířku a výšku.</li>
+          <li><code>elipsa 126 30 40 8 6</code> má střed a dva poloměry.</li>
+          <li><code>plocha 62 0 20 10 0 20 20</code> vyplní tvar podle vrcholů.</li>
+        </ul>
+      </details>
+    </div>
+    <div class="dialog-actions">
+      <button class="btn" type="button" data-close>Zrušit</button>
+      <button class="btn primary" type="button" id="plot-apply" disabled>Nakreslit do vrstvy</button>
+    </div>
+  </dialog>
+
   <dialog class="dialog wide" id="collage-dialog" aria-labelledby="collage-title">
     <div class="dialog-head">
       <strong id="collage-title">Koláž z fotek</strong>
@@ -795,7 +850,7 @@
         <li>Klepni podruhé na <em>Obdélník</em> nebo <em>Kruh</em> a budou plné, ikona se vybarví. Dalším klepnutím zase jen obrys.</li>
         <li>Hotové obrázky (srdce, dort, dárek, zvířátka, stromeček…) dáš do mapy nástrojem <em>Nálepka</em>: vyber obrázek a klepni do mapy. Tlačítky − a + ho zvětšíš.</li>
         <li>Na pixel art zapni <em>Mřížku</em>: štětec pak kreslí velké body přesně vedle sebe. <em>Zrcadlo</em> nakreslí totéž souměrně i na druhé straně (nebo do všech čtyř čtvrtin), i tvary a nálepky.</li>
-        <li>Kreslení leží nad obrázkem, guma vrací body z obrázku. Všechno nakreslené smaže <em>Smazat kreslení</em> pod náhledem.</li>
+        <li>V části <em>Vrstvy kresby</em> můžeš kreslit každou část zvlášť. Oko vrstvu skryje, šipky ji posunou nad nebo pod ostatní. Guma odkryje, co je pod vybranou vrstvou. Všechny vrstvy zůstanou v souboru, na mapách uvidíš jen zapnuté.</li>
       </ul>
       <h4 id="help-napisy">Nápisy</h4>
       <ul class="help-tips">

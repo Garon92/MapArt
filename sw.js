@@ -19,6 +19,8 @@ const CORE = [
   'js/mapdat.js',
   'js/structure.js',
   'js/paint.js',
+  'js/plot.js',
+  'js/layers.js',
   'js/palette.js',
   'js/pixelfont.js',
   'js/projects.js',

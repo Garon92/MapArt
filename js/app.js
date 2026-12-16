@@ -5,7 +5,9 @@ import { FIRST_ID, mapDat, zipStored, giveCommand } from './mapdat.js';
 import { buildPlan, structureNbt, gzip, mapCorner, needsSupport, solidInstead, HELPER, GLASS } from './structure.js';
 import { buildFile, parseFile, joinTiles, MAX_SIDE } from './format.js';
 import { pixelTextMask, missingChars, glyph, SYMBOL_GROUPS, LINE, CAP } from './pixelfont.js';
-import { LAYER, encodeLayer, decodeLayer, line, region, ellipse, rectOutline, constrain } from './paint.js';
+import { MAX_LAYERS, blankLayer, readLayers, unpackLayers, paintAt, flattenedPaint } from './layers.js';
+import { plotDrawing, PLOT_LIMIT } from './plot.js';
+import { LAYER, encodeLayer, line, region, ellipse, rectOutline, constrain } from './paint.js';
 import { STICKERS, STICKER_SIZE } from './stickers.js';
 import { frontView, looksSlim, findSkin } from './skin.js';
 import { PRESETS, presetOf, TONES, TUNING, DITHER_HELP, styleOf } from './settings.js';
@@ -75,7 +77,7 @@ function defaults() {
     mode: 'all', blockset: 'all', maxIds: 0, dither: 'floyd', strength: 85, exclude: [],
     recolor: [],   // nahrazené barvy obrázku: [[z, na], …], na = -1 průhledná
     texts: [],
-    paint: [],     // ruční úpravy bodů: běhy [y, x, délka, barva, …], barva 1 = průhledná
+    layers: [blankLayer()], activeLayer: 0,
     item: { name: '', nameColor: 'gold', lore: '' },
     player: '',
   };
@@ -92,7 +94,8 @@ let base = null;     // výsledek bez ručních úprav: { key, W, H, bytes, orig
 let composeLater = 0; // odložené složení po překreslení nápisu (patchTexts)
 let peekOn = false;   // náhled v rohu je vidět (mobil, velký náhled odjel nahoru)
 let peekQueued = false;
-const paintLayer = new Uint8Array(LAYER * LAYER); // 0 = bez úpravy, 1 = průhledná, jinak barva
+let planes = unpackLayers(state.layers);
+let paintLayer = planes.buffers[state.activeLayer];
 let paintCount = 0;
 let tool = 'move';
 let brush = 1;
@@ -204,7 +207,7 @@ function sanitize(raw) {
     exclude: Array.isArray(raw.exclude) ? [...new Set(raw.exclude.filter((b) => paletteByte(b, -1) >= 0))].slice(0, 244) : [],
     recolor: sanitizeRecolor(raw.recolor),
     texts: Array.isArray(raw.texts) ? raw.texts.filter((t) => t && typeof t === 'object').slice(0, MAX_TEXTS).map(sanitizeText) : [],
-    paint: sanitizePaint(raw.paint),
+    ...readLayers(raw),
     item: {
       name: String(raw.item?.name ?? '').slice(0, 50),
       nameColor: oneOf(raw.item?.nameColor, Object.keys(TEXT_COLORS), 'gold'),
@@ -212,19 +215,6 @@ function sanitize(raw) {
     },
     player: String(raw.player ?? '').slice(0, 24),
   };
-}
-
-function sanitizePaint(raw) {
-  if (!Array.isArray(raw) || raw.length % 4) return [];
-  const out = [];
-  for (let i = 0; i < raw.length && out.length < 800000; i += 4) {
-    const y = raw[i], x = raw[i + 1], len = raw[i + 2], v = raw[i + 3];
-    if (![y, x, len, v].every(Number.isInteger)) continue;
-    if (y < 0 || y >= LAYER || x < 0 || len < 1 || x + len > LAYER) continue;
-    if (v !== 1 && !colorOfByte(v)) continue;
-    out.push(y, x, len, v);
-  }
-  return out;
 }
 
 function sanitizeText(t) {
@@ -617,7 +607,7 @@ function requestRender() {
 
 /** Klíč převodu obrázku: všechno kromě nápisů, ručních úprav, názvu a hráče. */
 function imageKey() {
-  const { item, player, paint, texts, recolor, ...rest } = state;
+  const { item, player, layers, activeLayer, texts, recolor, ...rest } = state;
   return `${source?.id ?? 0}|${JSON.stringify(rest)}`;
 }
 
@@ -714,7 +704,7 @@ function finishJob({ id, bytes, rgba }) {
 }
 
 /** Je náhled hotový podle současného nastavení? */
-const isFresh = () => Boolean(!job && result && base && base.key === baseKey() && !composeLater);
+const isFresh = () => Boolean(!renderQueued && !job && result && base && base.key === baseKey() && !composeLater);
 
 /** Počká, až náhled odpovídá aktuálnímu stavu (před stažením). */
 function fresh() {
@@ -743,13 +733,14 @@ function compose() {
   composeLater = 0;
   const { W, H } = base;
   const bytes = base.bytes.slice();
-  if (paintCount) {
+  paintCount = 0;
+  if (state.layers.some((l) => !l.hidden && l.runs.length) || stroke || shape) {
     const mm = modeMap();
     for (let y = 0; y < H; y++) {
       const src = y * LAYER, dst = y * W;
       for (let x = 0; x < W; x++) {
-        const v = paintLayer[src + x];
-        if (v) bytes[dst + x] = v === 1 ? 0 : mm[v];
+        const v = paintAt(planes.visible, src + x);
+        if (v) { bytes[dst + x] = v === 1 ? 0 : mm[v]; paintCount++; }
       }
     }
   }
@@ -1035,22 +1026,19 @@ function computeImage(st, src) {
 }
 
 // ---------- ruční úpravy bodů ----------
-function encodePaint() {
-  const { runs, count } = encodeLayer(paintLayer);
-  paintCount = count;
-  return runs;
-}
-
-let lineFrom = null;  // poslední bod tahu, odkud vede rovná čára se Shiftem
-function decodePaint(runs) {
-  paintCount = decodeLayer(paintLayer, runs);
-  lineFrom = null; // po zpět, otevření nebo smazání úprav začíná rovná čára znovu
+const currentLayer = () => state.layers[state.activeLayer];
+let lineFrom = null;
+function decodePaint() {
+  planes = unpackLayers(state.layers);
+  paintLayer = planes.buffers[state.activeLayer];
+  paintCount = 0;
+  lineFrom = null;
 }
 
 /** Nastaví celý stav (i vrstvu kreslení). */
 function setState(next) {
   state = next;
-  decodePaint(state.paint);
+  decodePaint();
 }
 
 // ---------- náhled ----------
@@ -1797,7 +1785,7 @@ function drawStroke() {
   const mm = modeMap(), sm = setMap(state);
   for (let y = y0; y < y1; y++) {
     for (let x = x0; x < x1; x++) {
-      const v = paintLayer[y * LAYER + x];
+      const v = paintAt(planes.visible, y * LAYER + x);
       const i = y * W + x;
       let b = v ? (v === 1 ? 0 : mm[v]) : base.bytes[i];
       if (sm) b = sm[b];
@@ -1842,7 +1830,8 @@ function floodFill(x, y, value) {
 }
 
 function finishPaint() {
-  state.paint = encodePaint();
+  currentLayer().runs = encodeLayer(paintLayer).runs;
+  syncLayers();
   requestRender();
   changed();
   commit(); // každý tah, tvar, výplň i nálepka je vlastní krok Zpět, i když přijdou rychle po sobě
@@ -2136,6 +2125,13 @@ viewCanvas.addEventListener('pointerdown', (e) => {
     const q = pixelAt(e);
     if (!inside(q)) return;
     if (tool === 'picker') { pickFrom(q); return; }
+    if (currentLayer().hidden) {
+      const i = state.activeLayer;
+      toast('Vybraná vrstva je skrytá.', { action: { label: 'Zobrazit', run: () => {
+        if (state.layers[i]?.hidden) editLayers(() => { state.layers[i].hidden = false; });
+      } } });
+      return;
+    }
     if (tool === 'sticker') {
       placing = true;
       hoverPx = q;
@@ -2379,7 +2375,7 @@ function toolTip(t) {
   if ($('.tool-seg button span').offsetWidth) return ''; // popisky jsou vidět
   return {
     pencil: `Tužka: ${TOUCH ? 'kresli prstem po bodech' : 'kresli po bodech, se Shiftem rovné čáry'}. Barvu a velikost štětce vybereš v liště u nástrojů.`,
-    eraser: `Guma: přejeď ${TOUCH ? 'prstem ' : ''}přes nakreslené body a vrátí se obrázek, co byl pod nimi.`,
+    eraser: `Guma: přejeď ${TOUCH ? 'prstem ' : ''}přes nakreslené body a odkryješ, co bylo pod nimi.`,
     fill: `Výplň: ${tap} do plochy a celá souvislá plocha té barvy dostane barvu tužky.`,
     picker: `Kapátko: ${tap} na barvu v náhledu a tužka ji převezme.`,
   }[t] ?? '';
@@ -2431,7 +2427,8 @@ function updatePaintUi() {
   $('#paint-color').title = stick ? `Nálepka ${sticker.name}: vybrat jinou (N)` : 'Barva tužky a výplně';
   renderQuickColors();
   $('#brush-out').textContent = stick ? `${stickerScale}×` : String(brush);
-  $('#paint-clear').hidden = !paintCount;
+  $('#paint-clear').hidden = !currentLayer().runs.length || currentLayer().hidden;
+  $('#paint-clear').textContent = state.layers.length === 1 ? 'Smazat kreslení' : 'Vyčistit vrstvu';
   viewCanvas.dataset.tool = tool;
   updateBrush();
   updateGrid();
@@ -2582,13 +2579,238 @@ $('#quick-colors').addEventListener('click', (e) => {
   updateInfo(`Barva tužky: ${colorLabel(paintColor)}`);
 });
 $('#paint-clear').addEventListener('click', () => {
-  decodePaint([]);
-  state.paint = [];
+  paintLayer.fill(0);
+  lineFrom = null;
+  finishPaint();
+  toast('Vrstva je vyčištěná. Vrátíš ji tlačítkem Zpět.');
+});
+
+// ---------- vrstvy kresby ----------
+const layerList = $('#layer-list');
+const layerName = $('#layer-name');
+const layerThumbs = new WeakMap();
+
+function layerThumb(layer) {
+  const w = state.columns * MAP, h = state.rows * MAP;
+  const cached = layerThumbs.get(layer.runs);
+  if (cached?.w === w && cached.h === h) return cached.canvas;
+  const canvas = document.createElement('canvas');
+  canvas.setAttribute('aria-hidden', 'true');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  const bytes = new Uint8Array(w * h);
+  const a = layer.runs;
+  for (let k = 0; k < a.length; k += 4) {
+    const y = a[k], x = a[k + 1];
+    if (y < h && x < w) bytes.fill(a[k + 3], y * w + x, y * w + Math.min(w, x + a[k + 2]));
+  }
+  ctx.putImageData(new ImageData(bytesToRgba(bytes), w, h), 0, 0);
+  layerThumbs.set(layer.runs, { canvas, w, h });
+  return canvas;
+}
+
+function syncLayers() {
+  const layers = state.layers, i = state.activeLayer, n = layers.length;
+  const active = layers[i];
+  const scroll = layerList.scrollTop;
+  $('#layers-state').textContent = `${n} / ${MAX_LAYERS}`;
+  $('#layer-up').disabled = i === n - 1;
+  $('#layer-down').disabled = i === 0;
+  $('#layer-copy').disabled = $('#layer-add').disabled = n === MAX_LAYERS;
+  $('#layer-remove').disabled = n === 1;
+  $('#plot-open').disabled = active.hidden;
+  $('#layer-hint').textContent = active.hidden ? 'Vybraná vrstva je skrytá. Zobraz ji okem, ať do ní můžeš kreslit.'
+    : n === 1 ? 'Zkus nakreslit pozadí a postavy zvlášť. Guma vždy odkryje vrstvu pod nimi.'
+      : 'Kreslíš do zvýrazněné vrstvy. Okem ji můžeš skrýt i pro export map.';
+  layerName.value = active.name;
+  const rows = [];
+  for (let j = n - 1; j >= 0; j--) {
+    const l = layers[j];
+    const row = document.createElement('div');
+    row.className = 'layer-row' + (i === j ? ' active' : '') + (l.hidden ? ' off' : '');
+    row.dataset.index = j;
+    const select = document.createElement('button');
+    select.type = 'button';
+    select.dataset.layerAction = 'select';
+    select.setAttribute('aria-pressed', String(i === j));
+    const label = document.createElement('span');
+    label.textContent = l.name;
+    select.append(layerThumb(l), label);
+    const eye = document.createElement('button');
+    eye.type = 'button';
+    eye.dataset.layerAction = 'visibility';
+    eye.title = (l.hidden ? 'Zobrazit ' : 'Skrýt ') + l.name;
+    eye.setAttribute('aria-label', eye.title);
+    eye.innerHTML = `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/>${l.hidden ? '<path d="M3 3l18 18"/>' : ''}</svg>`;
+    row.append(select, eye);
+    rows.push(row);
+  }
+  layerList.replaceChildren(...rows);
+  layerList.scrollTop = scroll;
+}
+
+function editLayers(change) {
+  endStroke();
+  cancelShape();
+  commit();
+  change();
+  decodePaint();
+  syncLayers();
+  updatePaintUi();
   requestRender();
   changed();
-  updatePaintUi();
-  toast(`Kreslení je smazané. Vrátíš ho tlačítkem Zpět${TOUCH ? ' ↶' : ` (${MAC ? '⌘Z' : 'Ctrl+Z'})`}.`);
+  commit();
+}
+
+layerList.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-layer-action]');
+  if (!b) return;
+  const i = Number(b.closest('.layer-row').dataset.index);
+  if (b.dataset.layerAction === 'visibility') {
+    editLayers(() => { state.layers[i].hidden = !state.layers[i].hidden; });
+  } else if (i !== state.activeLayer) {
+    // Samotný výběr se dá uložit bez záznamu v historii tahů.
+    endStroke();
+    cancelShape();
+    commit();
+    state.activeLayer = i;
+    paintLayer = planes.buffers[i];
+    lineFrom = null;
+    snap = snapshot();
+    scheduleSave();
+    syncLayers();
+    updatePaintUi();
+  }
+  $(`[data-index="${i}"] [data-layer-action="${b.dataset.layerAction}"]`, layerList)?.focus({ preventScroll: true });
 });
+
+layerName.addEventListener('change', () => {
+  const name = layerName.value.trim() || currentLayer().name;
+  layerName.value = name;
+  if (name !== currentLayer().name) editLayers(() => { currentLayer().name = name; });
+});
+layerName.addEventListener('keydown', (e) => { if (e.key === 'Enter') layerName.blur(); });
+
+function showActiveRow() {
+  const row = $('.active', layerList);
+  const dy = row.getBoundingClientRect().top - layerList.getBoundingClientRect().top;
+  if (dy < 0) layerList.scrollTop += dy;
+  else if (dy + row.offsetHeight > layerList.clientHeight) layerList.scrollTop += dy + row.offsetHeight - layerList.clientHeight;
+}
+
+function addLayer(copy) {
+  if (state.layers.length >= MAX_LAYERS) return;
+  editLayers(() => {
+    const base = currentLayer(), layer = blankLayer(state.layers.length + 1);
+    if (copy) {
+      layer.name = base.name.slice(0, 32) + ' – kopie';
+      layer.runs = base.runs.slice();
+    }
+    state.layers.push(layer);
+    state.activeLayer = state.layers.length - 1;
+  });
+  showActiveRow();
+  if (tool === 'move') setTool('pencil');
+}
+$('#layer-add').addEventListener('click', () => addLayer(false));
+$('#layer-copy').addEventListener('click', () => addLayer(true));
+$('#layer-remove').addEventListener('click', () => {
+  if (state.layers.length < 2) return;
+  editLayers(() => {
+    state.layers.splice(state.activeLayer, 1);
+    state.activeLayer = Math.min(state.activeLayer, state.layers.length - 1);
+  });
+  showActiveRow();
+  toast('Vrstva smazána.', { action: { label: 'Zpět', run: undo } });
+});
+function shiftLayer(d) {
+  const i = state.activeLayer;
+  if (!state.layers[i + d]) return;
+  editLayers(() => {
+    const [l] = state.layers.splice(i, 1);
+    state.layers.splice(i + d, 0, l);
+    state.activeLayer += d;
+  });
+  showActiveRow();
+}
+$('#layer-up').addEventListener('click', () => shiftLayer(1));
+$('#layer-down').addEventListener('click', () => shiftLayer(-1));
+
+// ---------- přesné kreslení podle souřadnic ----------
+const plotDialog = $('#plot-dialog');
+const plotInput = $('#plot-input');
+const plotFile = $('#plot-file');
+const plotPreview = $('#plot-preview');
+const plotApply = $('#plot-apply');
+let plotPixels = null;
+
+function plotError(message) {
+  plotApply.disabled = true;
+  plotPixels = null;
+  plotPreview.getContext('2d').clearRect(0, 0, plotPreview.width, plotPreview.height);
+  $('#plot-status').textContent = message;
+  $('#plot-status').classList.add('error');
+}
+
+function previewPlot() {
+  const { width: w, height: h } = plotPreview;
+  try {
+    plotPixels = plotDrawing(plotInput.value, w, h);
+    const count = plotPixels.reduce((n, v) => n + (v ? 1 : 0), 0);
+    const mm = modeMap(), sm = setMap(state);
+    const preview = plotPixels.map((v) => sm ? sm[mm[v]] : mm[v]);
+    plotPreview.getContext('2d').putImageData(new ImageData(bytesToRgba(preview), w, h), 0, 0);
+    plotApply.disabled = !count;
+    $('#plot-status').classList.remove('error');
+    $('#plot-status').textContent = count ? `Nakreslíš ${fmtN(count)} ${plural(count, 'bod', 'body', 'bodů')}. Celý tah můžeš vrátit najednou.`
+      : plotInput.value.trim() ? 'Na plátně není žádný nový bod.' : 'Zadej tahy nebo vyzkoušej příklad.';
+  } catch (e) { plotError(e.message); }
+}
+
+$('#plot-open').addEventListener('click', () => {
+  hideToast();
+  plotPreview.width = state.columns * MAP;
+  plotPreview.height = state.rows * MAP;
+  $('#plot-target').textContent = `${currentLayer().name} · ${plotPreview.width} × ${plotPreview.height} bodů`;
+  plotInput.value = '';
+  previewPlot();
+  plotDialog.showModal();
+});
+$$('#plot-dialog [data-close]').forEach((b) => b.addEventListener('click', () => plotDialog.close()));
+$('#plot-example').addEventListener('click', () => {
+  plotInput.value = 'obdélník 62 35 50 58 45\nplocha 18 27 50 64 18 101 50\nobdélník 54 46 64 16 31\nobdélník 122 70 62 15 15\nčára 34 27 49 64 17 101 49';
+  previewPlot();
+});
+plotInput.addEventListener('input', previewPlot);
+$('#plot-load').addEventListener('click', () => { plotFile.value = ''; plotFile.click(); });
+plotFile.addEventListener('change', async () => {
+  const file = plotFile.files[0];
+  if (!file) return;
+  plotApply.disabled = true;
+  try {
+    if (file.size > 4 * PLOT_LIMIT) throw new Error();
+    const text = await file.text();
+    if (text.length > PLOT_LIMIT) throw new Error();
+    plotInput.value = text;
+    previewPlot();
+  } catch { plotError(`Vyber textový soubor do ${fmtN(PLOT_LIMIT)} znaků.`); }
+});
+plotApply.addEventListener('click', () => {
+  if (!plotPixels || currentLayer().hidden) return;
+  const { width: w, height: h } = plotPreview;
+  if (w !== state.columns * MAP || h !== state.rows * MAP) return;
+  commit();
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const v = plotPixels[y * w + x];
+    if (v) paintLayer[y * LAYER + x] = v;
+  }
+  lineFrom = null;
+  plotDialog.close();
+  finishPaint();
+  if (tool === 'move') setTool('pencil');
+});
+
 
 viewCanvas.addEventListener('keydown', (e) => {
   // vybraný nápis: Delete ho smaže (hláška ho umí vrátit), Esc výběr zruší
@@ -2697,7 +2919,12 @@ function commit() {
   if (s === snap && source === snapSrc) return;
   if (snap !== null) {
     past.push({ s: snap, src: snapSrc });
-    if (past.length > 100) past.shift();
+    if (past.length > 100) { past.shift(); fromStart = ''; }
+    let size = 0;
+    for (let i = past.length - 1; i >= 0; i--) {
+      size += past[i].s.length;
+      if (size > 24000000 && i < past.length - 1) { past.splice(0, i + 1); fromStart = ''; break; }
+    }
   }
   future = [];
   snap = s;
@@ -2713,7 +2940,7 @@ function trimImages() {
   const seen = new Set([source]);
   for (let i = past.length - 1; i >= 0; i--) {
     if (seen.has(past[i].src)) continue;
-    if (seen.size > KEEP_IMAGES) { past = past.slice(i + 1); return; }
+    if (seen.size > KEEP_IMAGES) { past = past.slice(i + 1); fromStart = ''; return; }
     seen.add(past[i].src);
   }
 }
@@ -3076,7 +3303,7 @@ function updateUndo() {
 $('#undo').addEventListener('click', undo);
 $('#redo').addEventListener('click', redo);
 document.addEventListener('keydown', (e) => {
-  if (!(e.metaKey || e.ctrlKey)) return;
+  if (plotDialog.open || !(e.metaKey || e.ctrlKey)) return;
   const typing = e.target.closest?.('input, textarea, select');
   const k = e.key.toLowerCase();
   if (k === 's' && !$('#viewer').hidden) { e.preventDefault(); exportFile(); return; }
@@ -3288,6 +3515,7 @@ function syncPanel() {
   renderTextCards();
   renderTooltip();
   updatePaintUi();
+  syncLayers();
 }
 
 $$('[data-step]').forEach((b) => b.addEventListener('click', () => {
@@ -5292,7 +5520,7 @@ async function exportBlob() {
     columns: state.columns,
     rows: state.rows,
     bytes: result.bytes,
-    project: { settings: state, source: source ? { name: source.name, url: source.url } : null },
+    project: { settings: { ...state, paint: flattenedPaint(planes.visible) }, source: source ? { name: source.name, url: source.url } : null },
     app: 'MapArt https://garon92.github.io/MapArt/',
   });
   return new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' });
@@ -6284,7 +6512,7 @@ $('#share-png').addEventListener('click', async () => {
 /** Co je rozdělané, ať jde otevření jiného souboru vrátit. */
 function stash() {
   commit();
-  return $('#viewer').hidden ? null : { state: snapshot(), source, projectId, fromStart };
+  return $('#viewer').hidden ? null : { state: snapshot(), source, projectId, fromStart: untouchedStart() ? fromStart : '' };
 }
 
 function unstash(prev) {
@@ -6405,9 +6633,9 @@ async function openImage(file, { grid = null, message = '' } = {}) {
   const input = svg ? await svgDataUrl(file) : file.size > 1.5e6 ? file : await readDataUrl(file);
   const prev = stash();
   await setSource(input, file.name, svg ? input.length : file.size);
-  Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, cutout: false, paint: [] });
+  Object.assign(state, { zoom: 1, offsetX: 0, offsetY: 0, rotate: 0, flip: false, cutout: false, layers: [blankLayer()], activeLayer: 0 });
   if (grid) Object.assign(state, { columns: grid[0], rows: grid[1], fit: 'cover' }); // koláž: fotky přesně na mapy
-  decodePaint([]);
+  decodePaint();
   const small = Math.max(source.w, source.h) <= 160;
   const look = imageLook(source);
   const flat = !small && look.flat;
@@ -6974,7 +7202,7 @@ async function useSkin(rawName, bedrock, part, label) {
   const prev = stash();
   const st = prev ? sanitize(JSON.parse(prev.state)) : defaults();
   const before = prev && /^skin-(.+)\.png$/.exec(source?.name ?? '')?.[1];
-  Object.assign(st, { fit: 'contain', rotate: 0, flip: false, pixelArt: true, dither: 'none', paint: [] });
+  Object.assign(st, { fit: 'contain', rotate: 0, flip: false, pixelArt: true, dither: 'none', layers: [blankLayer()], activeLayer: 0 });
   if (st.background < 0) st.background = 70; // světle modrá
   if (label) {
     // jméno nahradí to ze šablony nebo z minulé postavičky, jinak přibude dole
@@ -7253,6 +7481,7 @@ function startTemplate(tpl) {
   fromStart = 'template';
   saveNow();
   if (tpl.draw) {
+    $('#layers-section').open = true;
     // velké body 8 × 8: na jednu mapu 16 × 16 políček a na telefonu se dobře trefují prstem
     brush = 8;
     gridSnap = true;
@@ -7445,12 +7674,13 @@ async function init() {
   if (opened) return;
   if (typeof savedId === 'string') projectId = savedId;
   else store.set('projectId', projectId);
-  if (saved && (savedSource?.url || saved.texts?.length || saved.background >= 0)) {
+  if (saved && (savedSource?.url || saved.texts?.length || saved.paint?.length || (Array.isArray(saved.layers) && saved.layers.some((l) => l?.runs?.length)) || saved.background >= 0)) {
     try {
       const restored = savedSource?.url ? await loadSource(savedSource.url, savedSource.name) : null;
       if (opened) return;
       source = restored;
       setState(sanitize(saved));
+      if (state.layers.length > 1) $('#layers-section').open = true;
       showEditor();
       syncPanel();
       render();

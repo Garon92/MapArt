@@ -938,3 +938,32 @@ div.block-row::after { content: ''; flex: none; width: 1.2em; } /* stejné zarov
 .collage-cell.empty .collage-photo { border-style: dashed; background: transparent; }
 .collage-remove { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: rgb(0 0 0 / .62); color: #fff; font-size: 13px; line-height: 26px; cursor: pointer; }
 .collage-remove:hover { background: rgb(0 0 0 / .8); }
+
+/* Vrstvy ruční kresby */
+#layer-list { margin-top: 8px; display: grid; gap: 4px; max-height: 256px; overflow: auto; padding: 2px; }
+.layer-row { display: flex; align-items: center; gap: 4px; background: var(--surface); border-radius: 10px; border: 1px solid var(--line); padding: 2px; min-width: 0; }
+.layer-row.active { border-color: var(--accent); background: var(--tint); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent); }
+.layer-row button { border: 0; background: transparent; display: flex; align-items: center; gap: 10px; padding: 3px 6px; min-height: 40px; font-size: 15px; font-weight: 650; color: inherit; border-radius: 7px; }
+.layer-row button:hover { background: var(--hover); }
+.layer-row [data-layer-action="select"] { flex: 1; min-width: 0; }
+.layer-row span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.layer-row.off [data-layer-action="select"] { opacity: .6; }
+.layer-row canvas, #plot-preview {
+  background: repeating-conic-gradient(#d5d9de 0 25%, #f8fafc 0 50%) 0 0 / 12px 12px;
+  image-rendering: pixelated; border-radius: 5px;
+}
+.layer-row canvas { width: 36px; height: 36px; object-fit: contain; }
+.layer-row .icon { width: 20px; height: 20px; }
+#plot-target { overflow-wrap: anywhere; }
+#plot-open { margin-top: 10px; width: 100%; }
+#plot-dialog details { margin-top: 12px; }
+.plot-editor { display: grid; grid-template-columns: minmax(0, 1fr) min(33%, 190px); align-items: center; gap: 12px; }
+#plot-input { font: 14px/1.5 ui-monospace, monospace; white-space: pre; overflow: auto; width: 100%; padding: 8px; }
+#plot-preview { width: 100%; aspect-ratio: 1; object-fit: contain; }
+#plot-status.error { color: var(--warn-ink); background: var(--warn-bg); padding: 6px; border-radius: 6px; }
+#plot-dialog ul { padding-inline-start: 20px; }
+@media (max-width: 540px) {
+  .plot-editor { grid-template-columns: 1fr; }
+  #plot-preview { width: 110px; justify-self: center; }
+  #plot-input { height: 118px; font-size: 16px; }
+}
