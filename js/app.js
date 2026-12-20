@@ -14,7 +14,6 @@ import { PRESETS, presetOf, TONES, TUNING, DITHER_HELP, styleOf } from './settin
 import { templates, matchesTemplate } from './templates.js';
 import { sampleLandscape } from './sample.js';
 import { qrEncode, QR_RECOVERY } from './qr.js';
-import * as store from './store.js';
 import * as projects from './projects.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -153,7 +152,9 @@ let listMode = 'colors';
 let blocksMap = -1; // seznam bloků jen pro jednu mapu (index po řádcích), -1 = všechny
 let blocksOpen = -1; // rozbalený řádek v seznamu bloků (id barvy): výběr jiného bloku
 let shownTile = -1; // mapa zvýrazněná v náhledu (seznam bloků jedné mapy je vidět)
-let projectId = projects.newId(); // pod tímhle se mapa ukládá do seznamu rozdělaných
+// Odkaz na otevřenou mapu patří jen této kartě. Předlohu i úpravy čteme vždy spolu z p:<id>.
+const TAB_KEY = 'mapart:open';
+let project = { id: projects.newId(), saved: null }; // poslední verze známá této kartě
 
 // ---------- kontrola uložených dat ----------
 const num = (v, min, max, def) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def);
@@ -379,7 +380,6 @@ async function shrinkImage(img, w, h, opaque) {
 
 async function setSource(input, name, size) {
   source = await loadSource(input, name, size);
-  store.set('source', { url: source.url, name: source.name }); // velká fotka se uloží už zmenšená
 }
 
 function readDataUrl(file) {
@@ -2958,10 +2958,14 @@ function scheduleSave() {
 }
 
 function saveNow() {
-  clearTimeout(saveTimer);
-  store.set('state', state).then((ok) => { if (!ok) saveFailed(); });
-  scheduleArchive();
+  archiveNow().catch(saveFailed);
 }
+
+// Na pozadí může prohlížeč časovače i vykreslování zastavit.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && saveTimer) saveNow();
+  if (!document.hidden && $('#viewer').hidden) renderProjects();
+});
 
 // Když prohlížeč mapu uložit nedokáže, ať se to dítě dozví dřív, než o ni přijde (jednou za návštěvu).
 let saveWarned = false;
@@ -2982,30 +2986,63 @@ function askPersist() {
 }
 
 // ---------- rozdělané mapy ----------
-let archiveTimer = 0;
+let writing = Promise.resolve();
 // Mapa ze šablony nebo ukázka, na kterou se ještě nesáhlo, se do Rozdělaných neukládá: stejná jde
 // jedním klepnutím otevřít znovu a seznam by se plnil nezměněnými přáními, prázdnými kresbami „Bez názvu“
 // a ukázkovými krajinami.
 const untouchedStart = () => (fromStart === 'sample' ? source?.name === SAMPLE_NAME : fromStart === 'template')
   && !past.length && snapshot() === snap && source === snapSrc;
-function scheduleArchive() {
-  clearTimeout(archiveTimer);
-  archiveTimer = setTimeout(archiveNow, 1200);
+
+function projectData() {
+  return { state: snapshot(), source: source ? { url: source.url, name: source.name } : null };
 }
 
-/** Uloží rozdělanou mapu do seznamu na úvodní stránce (s náhledem). */
+/** V jedné kartě dokončit zápisy popořadě. Mezi kartami verzi kontroluje přímo IndexedDB. */
 async function archiveNow() {
-  clearTimeout(archiveTimer);
+  clearTimeout(saveTimer);
+  saveTimer = 0;
   if ($('#viewer').hidden) return;
-  if (untouchedStart()) { await projects.remove(projectId); return; } // i ta, co se uložila se změnou a pak vrátila
-  const id = projectId;
-  const data = { state: snapshot(), source: source ? { url: source.url, name: source.name } : null };
+  const target = project;
+  const write = async () => {
+    if (target !== project || $('#viewer').hidden) return;
+    if (untouchedStart()) {
+      // Nezměněná šablona patří pouze do této karty, ne mezi rozdělané mapy.
+      rememberTab({ start: fromStart, data: projectData() });
+      if (target.saved && await projects.remove(target.id, target.saved)) target.saved = target.clean = null;
+      return;
+    }
+    const data = projectData();
+    if (projects.sameVersion(data, target.clean)) return true;
+    rememberTab({ id: target.id });
+    // Při přepínání karet na rozpracovaný náhled nečekáme, prohlížeč může vykreslování zastavit.
+    const meta = {
+      id: target.id, title: projectTitle(), updated: Date.now(), columns: state.columns, rows: state.rows,
+      thumb: isFresh() ? makeThumb() : null,
+    };
+    const id = await projects.saveIfCurrent(meta, data, target.saved);
+    if (!id) { saveFailed(); return false; }
+    if (id !== target.id) {
+      target.id = id;
+      if (target === project) {
+        rememberTab({ id });
+        toast('Mapa se změnila v jiné kartě. Tvoje úpravy jsou uložené v kopii.');
+      }
+    }
+    target.saved = target.clean = data;
+    if (!meta.thumb) completeThumb(target, data).catch(() => {}); // uložená mapa funguje i bez náhledu
+    askPersist();
+    return true;
+  };
+  writing = writing.then(write, write);
+  return writing;
+}
+
+async function completeThumb(target, data) {
+  if (target !== project) return;
   await fresh();
-  if (id !== projectId) return;
-  const ok = await projects.save({ id, title: projectTitle(), updated: Date.now(), columns: state.columns, rows: state.rows, thumb: makeThumb() }, data);
-  if (ok) askPersist();
-  else saveFailed();
-  return ok;
+  if (target === project && projects.sameVersion(data, projectData())) {
+    await projects.fillThumb(target.id, data, makeThumb());
+  }
 }
 
 function projectTitle() {
@@ -3034,9 +3071,17 @@ function makeThumb() {
   return c.toDataURL('image/png');
 }
 
-function setProject(id) {
-  projectId = id;
-  store.set('projectId', id);
+function rememberTab(value) {
+  try {
+    sessionStorage.setItem(TAB_KEY, JSON.stringify(value));
+  } catch { /* i bez paměti karty se mapy ukládají do Rozdělaných */ }
+}
+
+function setProject(next = { id: projects.newId(), saved: null }) {
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  project = next;
+  rememberTab(next.saved ? { id: next.id } : {});
 }
 
 const whenFmt = new Intl.DateTimeFormat('cs-CZ', { hour: 'numeric', minute: '2-digit' });
@@ -3063,7 +3108,7 @@ async function copyArchived(id, open) {
     return;
   }
   if (open) await openArchived(copyId);
-  else setProject(copyId);
+  else setProject({ ...project, id: copyId });
   toast('Teď upravuješ kopii. Původní mapa zůstala, jak je, v Rozdělaných na úvodní stránce.', { action: { label: 'Zpět na původní', run: () => openArchived(id) } });
 }
 
@@ -3074,7 +3119,7 @@ const WEBKIT_CAP = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.pl
 
 let recentAll = false; // seznam rozdělaných map rozbalený celý
 async function renderProjects() {
-  const all = (await projects.list()).filter((p) => p.id !== projectId || $('#viewer').hidden);
+  const all = (await projects.list()).filter((p) => p.id !== project.id || $('#viewer').hidden);
   const box = $('#recent-list');
   box.replaceChildren(...all.map((p) => {
     const item = document.createElement('div');
@@ -3220,8 +3265,11 @@ $('#backup-load').addEventListener('click', () => $('#file-project').click());
 // kopie právě upravované mapy: nejdřív ji uložit, jak je, pak pokračovat v kopii
 $('#copy-project').addEventListener('click', async () => {
   if (!result) return;
-  await archiveNow();
-  copyArchived(projectId, false);
+  const target = project;
+  const saved = await archiveNow();
+  if (target !== project) return;
+  if (!saved) { toast('Kopii se nepodařilo udělat.', { error: true }); return; }
+  copyArchived(project.id, false);
 });
 
 $('#recent-more').addEventListener('click', () => {
@@ -3241,16 +3289,13 @@ async function openArchived(id) {
     const src = data.source?.url ? await loadSource(data.source.url, data.source.name) : null;
     setState(sanitize(JSON.parse(data.state)));
     source = src;
-    setProject(id);
-    if (src) store.set('source', { url: src.url, name: src.name });
-    else store.del('source');
+    setProject({ id, saved: data, clean: projectData() });
     selected = -1;
     autoView = true;
     showEditor();
     syncPanel();
     render();
     resetHistory();
-    saveNow();
   } catch {
     toast('Obrázek této mapy se nepodařilo načíst.', { error: true });
   }
@@ -3259,8 +3304,6 @@ async function openArchived(id) {
 function restore({ s, src }) {
   if (src !== source) {
     source = src;
-    if (source) store.set('source', { url: source.url, name: source.name });
-    else store.del('source');
     autoView = true;
   }
   setState(sanitize(JSON.parse(s)));
@@ -5573,7 +5616,7 @@ function datFirstId(count) {
     // začátek náhodně po tisících, ať se mapy z dvou počítačů ve stejném světě skoro jistě nepotkají
     st = { next: FIRST_ID + 1000 * Math.floor(Math.random() * 800), projects: {} };
   }
-  const key = projectId || 'bez-mapy';
+  const key = project.id || 'bez-mapy';
   const mine = st.projects[key];
   if (mine && Number.isInteger(mine.first) && mine.count >= count) mine.at = Date.now();
   else {
@@ -5795,7 +5838,7 @@ function guideStore() {
 }
 function guideSave() {
   const all = guideStore();
-  all[projectId] = { cur: guide.cur, done: guide.done, t: Date.now() };
+  all[project.id] = { cur: guide.cur, done: guide.done, t: Date.now() };
   for (const k of Object.keys(all).sort((a, b) => (all[b].t ?? 0) - (all[a].t ?? 0)).slice(30)) delete all[k];
   try { localStorage.setItem(GUIDE_KEY, JSON.stringify(all)); } catch { /* platí aspoň teď */ }
 }
@@ -5827,7 +5870,7 @@ function openGuide() {
   const id = new ImageData(W, H), u32 = new Uint32Array(id.data.buffer);
   result.bytes.forEach((b, i) => { u32[i] = b >= 4 ? RGBA32[b] : 0xffb4b4b4; });
   img.getContext('2d').putImageData(id, 0, 0);
-  const saved = guideStore()[projectId];
+  const saved = guideStore()[project.id];
   const done = {};
   if (saved?.done && typeof saved.done === 'object') for (const [t, v] of Object.entries(saved.done)) if (Number(t) < n && Number.isInteger(v)) done[t] = v;
   guide = {
@@ -6512,32 +6555,31 @@ $('#share-png').addEventListener('click', async () => {
 /** Co je rozdělané, ať jde otevření jiného souboru vrátit. */
 function stash() {
   commit();
-  return $('#viewer').hidden ? null : { state: snapshot(), source, projectId, fromStart: untouchedStart() ? fromStart : '' };
+  return $('#viewer').hidden ? null : { state: snapshot(), source, project, fromStart: untouchedStart() ? fromStart : '' };
 }
 
 function unstash(prev) {
-  const other = Boolean(prev.projectId) && prev.projectId !== projectId; // otevřený soubor je jiná mapa
-  if (other) setProject(prev.projectId);
+  const other = prev.project !== project; // otevřený soubor je jiná mapa
+  if (other) setProject(prev.project);
   source = prev.source;
   setState(sanitize(JSON.parse(prev.state)));
-  if (source) store.set('source', { url: source.url, name: source.name });
-  else store.del('source');
-  saveNow();
   selected = -1;
   autoView = true;
   showEditor();
   syncPanel();
   render();
-  if (!other) { commit(); return; }
-  resetHistory();
-  fromStart = prev.fromStart || '';
+  if (other) {
+    resetHistory();
+    fromStart = prev.fromStart || '';
+  } else commit();
+  saveNow();
 }
 
 // Vrátit z hlášky: když se od výměny nic dalšího nezměnilo, je to obyčejné Zpět (Znovu ji zase vrátí)
 function undoSwap(prev) {
   commit();
   const last = past.at(-1);
-  if (!shape && !placing && prev.projectId === projectId && last?.s === prev.state && last.src === prev.source) undo();
+  if (!shape && !placing && prev.project === project && last?.s === prev.state && last.src === prev.source) undo();
   else unstash(prev);
 }
 const undoAction = (prev) => (prev ? { action: { label: 'Vrátit', run: () => undoSwap(prev) } } : {});
@@ -6569,12 +6611,14 @@ async function openProject(file) {
   }
   const prev = stash();
   if (prev) {
-    await archiveNow();
-    setProject(projects.newId());
+    if (await archiveNow() === false || prev.project !== project) return;
+    if (prev.source !== source || prev.state !== snapshot()) {
+      toast('Mapa se mezitím změnila. Otevři soubor ještě jednou.');
+      return;
+    }
+    setProject();
   }
   source = loaded;
-  if (source) store.set('source', { url: source.url, name: source.name });
-  else store.del('source');
   setState(settings ? sanitize(settings) : { ...defaults(), columns: parsed.columns, rows: parsed.rows, fit: 'stretch', pixelArt: true, dither: 'none' });
   state.item = { name: parsed.item.name, nameColor: oneOf(parsed.item.nameColor, Object.keys(TEXT_COLORS), 'gold'), lore: parsed.item.lore.join('\n') };
   state.player = parsed.player ?? '';
@@ -7237,7 +7281,6 @@ async function useSkin(rawName, bedrock, part, label) {
   opened = true;
   setState(st);
   source = src;
-  store.set('source', { url: dataUrl, name: src.name });
   selected = -1;
   autoView = true;
   showEditor();
@@ -7469,8 +7512,7 @@ function startTemplate(tpl) {
     const url = img.toDataURL();
     const name = `${tpl.name}.png`;
     source = { id: ++sourceIds, url, name, img, w: img.width, h: img.height, mips: buildMips(img) };
-    store.set('source', { url, name });
-  } else store.del('source');
+  }
   const nameIndex = state.texts.findIndex((t) => t.text === 'Jméno');
   selected = state.texts.length ? (tpl.focus ?? Math.max(0, nameIndex)) : -1;
   autoView = true;
@@ -7526,7 +7568,7 @@ $('#new-btn').addEventListener('click', async () => {
   if ($('#viewer').hidden) return;
   const prev = stash();
   const saved = await archiveNow();
-  if (prev.projectId !== projectId) return;
+  if (prev.project !== project) return;
   if (saved === false) {
     toast('Mapu se nepodařilo uložit. Než odejdeš, stáhni si ji tlačítkem Stáhnout nahoře.', {
       error: true, action: { label: 'Odejít bez uložení', run: () => leaveEditor(prev, false) },
@@ -7538,14 +7580,13 @@ $('#new-btn').addEventListener('click', async () => {
 
 function leaveEditor(prev, saved) {
   // Během ukládání nebo čekání na odpověď mohl uživatel pokračovat v úpravách.
-  if (prev.projectId !== projectId) return;
+  if (prev.project !== project) return;
   if (prev.source !== source || prev.state !== snapshot()) {
     toast('Mapa se mezitím změnila. Pro návrat na začátek znovu klepni na logo.');
     return;
   }
-  clearTimeout(saveTimer);
   setFinding(false);
-  setProject(projects.newId());
+  setProject();
   setState(defaults());
   source = null;
   result = null;
@@ -7555,8 +7596,6 @@ function leaveEditor(prev, saved) {
   setHighlight(-1);
   setTool('move');
   setView('result');
-  store.del('state');
-  store.del('source');
   showStart();
   if (lastTemplate) {
     lastTemplate.focus({ preventScroll: true });
@@ -7668,24 +7707,25 @@ function fillSelects() {
 
 async function init() {
   fillSelects();
-  const saved = await store.get('state');
-  const savedSource = await store.get('source');
-  const savedId = await store.get('projectId');
+  let tab;
+  try { tab = JSON.parse(sessionStorage.getItem(TAB_KEY)); } catch { /* nová karta */ }
+  if (!tab) tab = await projects.legacyTab();
   if (opened) return;
-  if (typeof savedId === 'string') projectId = savedId;
-  else store.set('projectId', projectId);
-  if (saved && (savedSource?.url || saved.texts?.length || saved.paint?.length || (Array.isArray(saved.layers) && saved.layers.some((l) => l?.runs?.length)) || saved.background >= 0)) {
+  const data = tab?.id ? await projects.load(tab.id) : tab?.data;
+  if (opened) return;
+  if (data) {
     try {
-      const restored = savedSource?.url ? await loadSource(savedSource.url, savedSource.name) : null;
+      const restored = data.source?.url ? await loadSource(data.source.url, data.source.name) : null;
       if (opened) return;
       source = restored;
-      setState(sanitize(saved));
+      setState(sanitize(JSON.parse(data.state)));
+      if (tab.id) setProject({ id: tab.id, saved: data, clean: projectData() });
       if (state.layers.length > 1) $('#layers-section').open = true;
       showEditor();
       syncPanel();
       render();
       resetHistory();
-      scheduleArchive();
+      fromStart = tab.start || '';
       return;
     } catch {
       if (opened) return;
@@ -7693,6 +7733,7 @@ async function init() {
       setState(defaults());
     }
   }
+  rememberTab({});
   if (!opened) showStart();
 }
 

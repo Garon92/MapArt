@@ -18,16 +18,40 @@ function db() {
   return opening;
 }
 
-function run(mode, fn) {
-  return db().then((d) => new Promise((resolve, reject) => {
-    const tx = d.transaction(STORE, mode);
-    const req = fn(tx.objectStore(STORE));
-    tx.oncomplete = () => resolve(req.result);
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
-  }));
+function read(s, key) {
+  return new Promise((resolve, reject) => {
+    const req = s.get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
 }
 
+/** Jedna transakce i pro čtení před zápisem. Uvnitř fn lze čekat jen na její vlastní get(). */
+async function run(mode, fn) {
+  const d = await db();
+  const tx = d.transaction(STORE, mode);
+  const s = tx.objectStore(STORE);
+  const done = new Promise((resolve) => {
+    tx.oncomplete = () => resolve(true);
+    tx.onabort = () => resolve(false);
+  });
+  let result;
+  try {
+    result = await fn({
+      get: (key) => read(s, key),
+      set: (key, value) => { s.put(value, key); },
+      del: (key) => { s.delete(key); },
+    });
+  } catch (err) {
+    // I při synchronní chybě (třeba nepřenosná hodnota) zrušit předchozí zápisy.
+    try { tx.abort(); } catch { /* transakce už skončila */ }
+    throw err;
+  }
+  if (!(await done)) throw tx.error;
+  return result;
+}
+
+export const update = (fn) => run('readwrite', fn);
 export const get = (key) => run('readonly', (s) => s.get(key)).catch(() => undefined);
-export const set = (key, value) => run('readwrite', (s) => s.put(value, key)).then(() => true, () => false);
-export const del = (key) => run('readwrite', (s) => s.delete(key)).then(() => true, () => false);
+export const set = (key, value) => update((s) => s.set(key, value)).then(() => true, () => false);
+export const del = (key) => update((s) => s.del(key)).then(() => true, () => false);
