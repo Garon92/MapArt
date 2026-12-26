@@ -5564,7 +5564,7 @@ async function exportBlob() {
     rows: state.rows,
     bytes: result.bytes,
     project: { settings: { ...state, paint: flattenedPaint(planes.visible) }, source: source ? { name: source.name, url: source.url } : null },
-    app: 'MapArt https://garon92.github.io/MapArt/',
+    app: 'MapArt https://garon.cz/mapart/',
   });
   return new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' });
 }
@@ -5685,7 +5685,7 @@ function datGuide() {
     'Příkazy jdou jen se zapnutými cheaty. Když je svět nemá: Esc → Otevřít v síti LAN → Povolit cheaty → Spustit svět v síti LAN.',
     `Mapy mají ${n > 1 ? `čísla ${first}–${last}` : `číslo ${first}`}, takže nepřepíšou mapy, které ve světě už máš.`,
     '',
-    'Vyrobeno v MapArtu: https://garon92.github.io/MapArt/',
+    'Vyrobeno v MapArtu: https://garon.cz/mapart/',
   ].join('\r\n');
 }
 

@@ -2,7 +2,7 @@
 
 Plánovač obrázků na mapy do Minecraftu. Vložíš obrázek a uvidíš přesně, jak bude vypadat na mapách. Doladíš výřez, barvy a nápisy a stáhneš soubor, ze kterého jdou mapy vyrobit bod po bodu. Běží celý v prohlížeči.
 
-**Web:** https://garon92.github.io/MapArt/
+**Web:** https://garon.cz/mapart/
 
 ## Co to umí
 
